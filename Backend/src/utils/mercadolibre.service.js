@@ -2,6 +2,7 @@ import axios from 'axios';
 import MlToken from '../models/MlToken.model.js';
 import Property from '../models/Property.model.js';
 import Activity from '../models/Activity.model.js';
+import { localImageContentSize } from './photoVersions.js';
 
 // Documentación: https://developers.mercadolibre.com.ar/
 const ML_API = 'https://api.mercadolibre.com';
@@ -368,9 +369,13 @@ async function getMlLocationIndex() {
 }
 
 async function resolveMlLocation(property) {
-  if (!property.location?.name) return undefined;
+  // Si falta «Barrio / zona» se usa el último tramo de «Ubicación» ("Argentina | Costa Atlantica |
+  // Mar De Las Pampas"): pasaba con fichas cargadas a mano (951082285) que no se publicaban.
+  const name = property.location?.name
+    || String(property.location?.full_location || '').split('|').map((s) => s.trim()).filter(Boolean).pop();
+  if (!name) return undefined;
   const index = await getMlLocationIndex();
-  const normalized = normalizeLocationName(property.location.name);
+  const normalized = normalizeLocationName(name);
   const match = index.get(normalized) || index.get(ML_LOCATION_ALIASES[normalized]);
   // Si no matchea ninguna ciudad del catálogo de ML, mejor no mandar location incompleta
   // (ML la rechaza igual) que mandar algo adivinado — el error de /items/validate va a ser más claro así.
@@ -503,7 +508,10 @@ export async function mapPropertyToMlItem(property, operationType, operation) {
   // Obligatorio en todas las categorías de Inmuebles. total_surface llega como "0.00" en la mayoría
   // de las propiedades (el dato real está en `surface`, superficie del lote), y "0.00" es un string
   // truthy: antes se mandaba "0 m²". Se usa el primer valor positivo disponible.
-  const totalArea = firstPositive(property.total_surface, property.surface, property.roofed_surface);
+  // Si solo están cargadas cubierta/semicubierta/descubierta (ej. 936398821), la total es su suma.
+  const summedArea = ['roofed_surface', 'semiroofed_surface', 'unroofed_surface']
+    .reduce((acc, k) => acc + (parseFloat(property[k]) > 0 ? parseFloat(property[k]) : 0), 0);
+  const totalArea = firstPositive(property.total_surface, property.surface, summedArea, property.roofed_surface);
   if (findAttr(attributes, 'TOTAL_AREA') && (totalArea || property.total_surface)) {
     attrPayload.push({ id: 'TOTAL_AREA', value_name: `${totalArea || parseFloat(property.total_surface)} m²` });
   }
@@ -540,7 +548,7 @@ export async function mapPropertyToMlItem(property, operationType, operation) {
     throw missingErr;
   }
 
-  const pictures = buildPictures(property, maxPictures);
+  const pictures = await dropSmallPictures(buildPictures(property, Infinity), maxPictures);
   // ML solo admite un video por item (video_id = ID de YouTube, no la URL completa), a nivel raíz
   // del payload y no dentro de attributes. Es lo que alimenta el goal "video" de /items/{id}/health.
   // Solo YouTube: los reels de Instagram y los MP4 subidos no tienen video_id de YouTube
@@ -548,7 +556,7 @@ export async function mapPropertyToMlItem(property, operationType, operation) {
 
   const location = await resolveMlLocation(property);
   if (!location) {
-    throw new Error(`No se pudo resolver la ubicación "${property.location?.name}" contra el catálogo de ubicaciones de MercadoLibre`);
+    throw new Error(`No se pudo resolver la ubicación "${property.location?.name || property.location?.full_location || 'sin cargar'}" contra el catálogo de ubicaciones de MercadoLibre`);
   }
 
   return {
@@ -649,6 +657,59 @@ function buildPictures(property, maxPictures) {
     .sort((a, b) => (a.order || 0) - (b.order || 0))
     .slice(0, maxPictures)
     .map((p) => ({ source: p.local_image.startsWith('http') ? p.local_image : `${base}${p.local_image}` }));
+}
+
+// ML cambia el estado de un aviso por su cuenta (moderación, cupo, vencimiento) sin avisarnos: un
+// aviso que quedó «en revisión» seguía así en el CRM y en «Hoy» hasta el próximo sync de esa ficha.
+// Se releen cada 30 minutos los que no están activos, pausados ni cerrados.
+const SETTLED_STATUSES = ['active', 'paused', 'closed'];
+
+export async function refreshPendingListingStatuses() {
+  const props = await Property.find(
+    { 'difusion.mercadolibre.listings': { $elemMatch: { item_id: { $nin: [null, ''] }, status: { $nin: SETTLED_STATUSES } } } },
+    { id: 1, 'difusion.mercadolibre.listings': 1 },
+  ).lean();
+  let changed = 0;
+  for (const p of props) {
+    for (const l of p.difusion?.mercadolibre?.listings || []) {
+      if (!l.item_id || SETTLED_STATUSES.includes(l.status)) continue;
+      try {
+        const real = await fetchListingStatus(l.item_id);
+        if (real.status !== l.status || real.sub_status !== l.sub_status) {
+          await Property.updateOne(
+            { id: p.id, 'difusion.mercadolibre.listings.item_id': l.item_id },
+            {
+              $set: {
+                'difusion.mercadolibre.listings.$.status': real.status,
+                'difusion.mercadolibre.listings.$.sub_status': real.sub_status,
+                'difusion.mercadolibre.listings.$.updated_at': new Date(),
+                ...(real.status === 'active' ? { 'difusion.mercadolibre.published': true } : {}),
+              },
+            },
+          );
+          changed += 1;
+        }
+      } catch (err) {
+        console.error(`[ml] no se pudo leer el estado de ${l.item_id}`, err.response?.status || err.message);
+      }
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+  if (changed) console.log(`[ml] estado actualizado en ${changed} avisos`);
+  return changed;
+}
+
+// ML retiene el aviso (under_review / waiting_for_patch) cuando una foto «no cumple el tamaño
+// mínimo, posición y proporción»: las sancionadas (revisado el 2/12/2026 con /moderations/infractions)
+// eran fotos de Tokko de 555x416 con franjas a los costados; ML les recorta las franjas y quedan de
+// 343 a 472 px de lado mayor. Se miden igual (sin bordes) y las de menos de 500 px no se mandan a
+// ML; si no queda ninguna, se mandan todas igual.
+const ML_MIN_PICTURE_SIDE = 500;
+
+async function dropSmallPictures(pictures, maxPictures) {
+  const sizes = await Promise.all(pictures.map((p) => localImageContentSize(p.source)));
+  const ok = pictures.filter((p, i) => !sizes[i] || Math.max(sizes[i].width, sizes[i].height) >= ML_MIN_PICTURE_SIDE);
+  return (ok.length ? ok : pictures).slice(0, maxPictures);
 }
 
 // Niveles a los que se puede subir cada aviso de la propiedad, con cuántos destaques quedan de cada

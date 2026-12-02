@@ -58,6 +58,36 @@ export async function makePhotoVersions(propertyId, filename) {
   }
 }
 
+// Medidas útiles de una foto guardada en el servidor, a partir de su URL: sin los bordes lisos
+// (franjas blancas o negras) con los que Tokko llevaba muchas fotos a 555x416. MercadoLibre las
+// mide así —recorta los bordes— y rechaza las que quedan por debajo del mínimo. null si la URL
+// no es de /uploads/properties, el archivo no está o no hay sharp. Se cachea por URL (los nombres
+// de archivo no se reutilizan).
+const contentSizeCache = new Map();
+
+export async function localImageContentSize(url) {
+  if (contentSizeCache.has(url)) return contentSizeCache.get(url);
+  const m = /\/uploads\/properties\/([^/]+)\/([^/?#]+)/.exec(String(url || ''));
+  if (!m) return null;
+  const sharp = loadSharp();
+  if (!sharp) return null;
+  const file = path.join(UPLOADS_DIR, m[1], decodeURIComponent(m[2]));
+  let size = null;
+  try {
+    const { info } = await sharp(file).trim().toBuffer({ resolveWithObject: true });
+    size = { width: info.width, height: info.height };
+  } catch {
+    try {
+      const meta = await sharp(file).metadata();
+      size = meta.width && meta.height ? { width: meta.width, height: meta.height } : null;
+    } catch {
+      size = null;
+    }
+  }
+  contentSizeCache.set(url, size);
+  return size;
+}
+
 // Archivos de una foto en disco (original + versiones), para borrarlos juntos
 export function photoFiles(propertyId, photo) {
   const names = new Set(['local_image', 'local_original', 'local_thumb']

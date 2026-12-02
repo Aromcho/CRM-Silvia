@@ -18,6 +18,7 @@ import { syncLinkedInstagramReels } from './src/controllers/propertyVideo.contro
 import { backfillInstagramLeads } from './src/utils/instagramProcessor.js';
 import { backfillBookingAuthors } from './src/utils/bookingAuthors.js';
 import { backfillPhotoVersions } from './src/utils/photoVersions.js';
+import { logDifusionIssues } from './src/utils/difusionReport.js';
 
 dotenv.config();
 
@@ -72,6 +73,7 @@ async function start() {
   backfillInstagramLeads().catch((err) => console.error('[instagram] backfill de consultas', err.message));
   backfillBookingAuthors().catch((err) => console.error('[reservas] backfill de autores', err.message));
   backfillPhotoVersions().catch((err) => console.error('[fotos] backfill de versiones livianas', err.message));
+  logDifusionIssues().catch((err) => console.error('[difusión] reporte de avisos con error', err.message));
   startMercadoLibreMetricsCron();
   startZonapropReconcileCron();
   startZonapropLeadsCron();
