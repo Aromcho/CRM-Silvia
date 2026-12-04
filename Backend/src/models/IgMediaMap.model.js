@@ -11,6 +11,10 @@ const igMediaMapSchema = new Schema(
     // Pensado para anuncios tipo "escribinos tus fechas", donde casi nadie usa una palabra clave.
     reply_all: { type: Boolean, default: false },
     reply_rule: { type: String, default: 'alquiler' },
+    // Asociado solo porque la descripción trae el ID de la propiedad (utils/instagramAutoLink.js)
+    auto_linked: Boolean,
+    // Se le quitó la propiedad a mano: no se vuelve a asociar solo por el ID de la descripción
+    no_auto_link: Boolean,
     permalink: String,
     caption: String,
     thumbnail_url: String,

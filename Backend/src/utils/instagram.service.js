@@ -168,7 +168,7 @@ export async function getMedia(mediaId) {
   const acc = await getAccount();
   if (!acc) throw new Error('Instagram no está conectado');
   const { data } = await axios.get(`${GRAPH}/${mediaId}`, {
-    params: { fields: 'id,permalink,media_product_type', access_token: acc.access_token },
+    params: { fields: 'id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink', access_token: acc.access_token },
   });
   return data;
 }

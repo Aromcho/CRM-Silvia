@@ -9,6 +9,7 @@ import Property from '../models/Property.model.js';
 import Activity from '../models/Activity.model.js';
 import * as ig from '../utils/instagram.service.js';
 import { handleWebhookPayload, getConfig, attemptSend, propertyUrl, defaultPostMessage, PROPERTY_DM_FIELDS, processCommentEvent } from '../utils/instagramProcessor.js';
+import { autoLinkMedia, autoLinkCommentedMedia } from '../utils/instagramAutoLink.js';
 
 const OAUTH_STATE_TTL = 10 * 60 * 1000;
 const oauthStates = new Map(); // state → { validUntil, userName }
@@ -59,7 +60,11 @@ export function receiveWebhook(req, res) {
 
   res.sendStatus(200); // 200 inmediato; el procesamiento sigue en segundo plano
   setImmediate(() => {
-    handleWebhookPayload(body).catch((err) => console.error('[instagram] Error en webhook:', err));
+    // Si el post comentado trae el ID de una propiedad en la descripción, se vincula antes de armar el DM
+    autoLinkCommentedMedia(body)
+      .catch((err) => console.error('[instagram] Auto-vínculo por ID:', err.message))
+      .then(() => handleWebhookPayload(body))
+      .catch((err) => console.error('[instagram] Error en webhook:', err));
   });
   return undefined;
 }
@@ -310,7 +315,15 @@ export async function listMedia(req, res) {
     const media = data.data || [];
     const maps = await IgMediaMap.find({ media_id: { $in: media.map((m) => m.id) } }).lean();
     const byMedia = Object.fromEntries(maps.map((m) => [m.media_id, m]));
-    const ids = [...new Set(maps.map((m) => m.property_id).filter(Boolean))];
+    // Posts con el ID de una propiedad en la descripción: se asocian solos (nunca pisa una asociación a mano)
+    for (const m of media) {
+      const map = byMedia[m.id];
+      if (map?.property_id || map?.no_auto_link) continue;
+      // eslint-disable-next-line no-await-in-loop
+      const pid = await autoLinkMedia(m, map || null).catch((err) => { console.error('[instagram] Auto-vínculo', m.id, err.message); return null; });
+      if (pid) byMedia[m.id] = { ...map, media_id: m.id, property_id: pid, auto_linked: true };
+    }
+    const ids = [...new Set(Object.values(byMedia).map((m) => m.property_id).filter(Boolean))];
     const props = ids.length ? await Property.find({ id: { $in: ids } }, PROPERTY_DM_FIELDS).lean() : [];
     const config = await getConfig();
     const byId = Object.fromEntries(props.map((p) => [p.id, p]));
@@ -321,7 +334,7 @@ export async function listMedia(req, res) {
         const isSale = !!pid && (byId[pid]?.operations || []).some((o) => /venta/i.test(o.operation_type || ''));
         return {
           ...m,
-          property: pid ? { id: pid, title: byId[pid]?.publication_title || byId[pid]?.address || '', sale: isSale } : null,
+          property: pid ? { id: pid, title: byId[pid]?.publication_title || byId[pid]?.address || '', sale: isSale, auto: !!map?.auto_linked } : null,
           custom_message: map?.custom_message || '',
           default_message: defaultPostMessage(config, pid ? byId[pid] : null),
         };
@@ -338,10 +351,9 @@ export async function setMediaProperty(req, res, next) {
     const { mediaId } = req.params;
     const { propertyId, permalink, caption, thumbnail_url: thumbnailUrl, media_product_type: productType } = req.body || {};
     if (propertyId === null || propertyId === '' || propertyId === undefined) {
-      // Si el post tiene mensaje propio, se conserva y solo se quita la propiedad
-      const existing = await IgMediaMap.findOne({ media_id: mediaId }).lean();
-      if (existing?.custom_message || existing?.reply_all) await IgMediaMap.updateOne({ media_id: mediaId }, { $unset: { property_id: 1 } });
-      else await IgMediaMap.deleteOne({ media_id: mediaId });
+      // Si el post tiene mensaje propio, se conserva y solo se quita la propiedad. Queda marcado para que
+      // no se vuelva a asociar solo por el ID de la descripción.
+      await IgMediaMap.updateOne({ media_id: mediaId }, { $unset: { property_id: 1, auto_linked: 1 }, $set: { no_auto_link: true } }, { upsert: true });
       return res.json({ ok: true, property: null, default_message: defaultPostMessage(await getConfig(), null) });
     }
     const pid = parseInt(propertyId, 10);
@@ -349,7 +361,7 @@ export async function setMediaProperty(req, res, next) {
     if (!property) return res.status(404).json({ message: `No existe la propiedad #${propertyId}` });
     await IgMediaMap.findOneAndUpdate(
       { media_id: mediaId },
-      { $set: { property_id: pid, permalink, caption: caption ? String(caption).slice(0, 500) : undefined, thumbnail_url: thumbnailUrl, media_product_type: productType } },
+      { $set: { property_id: pid, permalink, caption: caption ? String(caption).slice(0, 500) : undefined, thumbnail_url: thumbnailUrl, media_product_type: productType }, $unset: { auto_linked: 1, no_auto_link: 1 } },
       { upsert: true },
     );
     // Los leads ya recibidos de ese post quedan vinculados también
@@ -370,7 +382,7 @@ export async function setMediaMessage(req, res, next) {
     const text = String(message || '').trim();
     const existing = await IgMediaMap.findOne({ media_id: mediaId }).lean();
     if (!text) {
-      if (existing && !existing.property_id && !existing.reply_all) await IgMediaMap.deleteOne({ media_id: mediaId });
+      if (existing && !existing.property_id && !existing.reply_all && !existing.no_auto_link) await IgMediaMap.deleteOne({ media_id: mediaId });
       else if (existing) await IgMediaMap.updateOne({ media_id: mediaId }, { $unset: { custom_message: 1 } });
       return res.json({ ok: true, custom_message: '' });
     }
@@ -391,7 +403,7 @@ export async function setMediaReplyAll(req, res, next) {
     const { enabled, rule, backfill, permalink } = req.body || {};
     const on = enabled !== false;
     const existing = await IgMediaMap.findOne({ media_id: mediaId }).lean();
-    if (!on && existing && !existing.property_id && !existing.custom_message) {
+    if (!on && existing && !existing.property_id && !existing.custom_message && !existing.no_auto_link) {
       await IgMediaMap.deleteOne({ media_id: mediaId });
       return res.json({ ok: true, reply_all: false });
     }
