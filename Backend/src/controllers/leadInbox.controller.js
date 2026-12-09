@@ -3,6 +3,7 @@ import Lead from '../models/Lead.model.js';
 import User from '../models/User.model.js';
 import Activity from '../models/Activity.model.js';
 import { contactKey, stripHtml } from '../utils/contactKey.js';
+import { SSO_COOKIE, SSO_LOGOUT } from '../utils/sso.js';
 
 // Consultas como bandeja (C2): una fila por persona con todas sus consultas, estado que se mueve
 // solo al contactar y vistas Mías / Sin asignar / Todas.
@@ -291,5 +292,31 @@ export async function archiveOld(req, res, next) {
     res.json({ archived: result.modifiedCount });
   } catch (error) {
     next(error);
+  }
+}
+
+// GET /leads/person/:key/agenda — X2: el seguimiento que tiene en la Agenda esta misma persona
+// (qué busca, presupuesto, qué se le ofreció con comentarios y «Visitó»). Solo lectura: se le pide
+// a la Agenda con la sesión compartida de quien está mirando (X1). Si la Agenda no responde, la
+// ficha de la consulta se ve igual que siempre.
+const AGENDA_API = (process.env.AGENDA_API_URL || 'https://apiagenda.silviafernandezpropiedades.com.ar/api').replace(/\/+$/, '');
+export async function getPersonAgenda(req, res) {
+  const key = String(req.params.key || '');
+  const sso = req.cookies?.[SSO_COOKIE];
+  if (!key || !sso || sso === SSO_LOGOUT) return res.json({ clients: [], reachable: false });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 6000);
+  try {
+    const r = await fetch(`${AGENDA_API}/clients/by-contact?key=${encodeURIComponent(key)}`, {
+      headers: { cookie: `${SSO_COOKIE}=${sso}` },
+      signal: ctrl.signal,
+    });
+    if (!r.ok) return res.json({ clients: [], reachable: false });
+    const clients = await r.json();
+    return res.json({ clients: Array.isArray(clients) ? clients : [], reachable: true });
+  } catch {
+    return res.json({ clients: [], reachable: false });
+  } finally {
+    clearTimeout(timer);
   }
 }

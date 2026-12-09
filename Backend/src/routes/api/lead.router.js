@@ -4,7 +4,7 @@ import {
   getLeadEmailSetting, updateLeadEmailSetting,
 } from '../../controllers/lead.controller.js';
 import {
-  getInbox, getPerson, contactPerson, addPersonNote, updatePerson, previewArchiveOld, archiveOld,
+  getInbox, getPerson, contactPerson, addPersonNote, updatePerson, previewArchiveOld, archiveOld, getPersonAgenda,
 } from '../../controllers/leadInbox.controller.js';
 import isAuth from '../../middlewares/isAuth.mid.js';
 
@@ -15,6 +15,7 @@ router.get('/inbox', isAuth, getInbox);
 router.get('/archive-old', isAuth, previewArchiveOld);
 router.post('/archive-old', isAuth, archiveOld);
 router.get('/person/:key', isAuth, getPerson);
+router.get('/person/:key/agenda', isAuth, getPersonAgenda); // X2: su seguimiento en la Agenda
 router.post('/person/:key/contact', isAuth, contactPerson);
 router.post('/person/:key/note', isAuth, addPersonNote);
 router.patch('/person/:key', isAuth, updatePerson);

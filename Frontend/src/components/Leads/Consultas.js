@@ -8,7 +8,7 @@ import FiltersButton from '../UI/FiltersButton';
 import { NewLeadModal, LeadEmailToggle } from './Leads';
 import {
   getLeadInbox, getLeadPerson, contactLeadPerson, addLeadPersonNote, updateLeadPerson,
-  previewArchiveOldLeads, archiveOldLeads, getAgents,
+  previewArchiveOldLeads, archiveOldLeads, getAgents, getLeadPersonAgenda,
 } from '@/services/api';
 import './Leads.css';
 import './Consultas.css';
@@ -124,6 +124,51 @@ function Timeline({ items }) {
         e('div', { className: 'cq-tl-body' }, e('div', { className: 'cq-tl-text' }, text), e('div', { className: 'cq-tl-time' }, fullDate(t.at))),
       );
     }),
+  );
+}
+
+// X2: el seguimiento de esta misma persona en la Agenda (qué busca, presupuesto, qué se le ofreció
+// y qué le pareció). Se ve acá sin tener que abrir la Agenda; «Seguir en la Agenda» la carga allá
+// con sus datos y lo que consultó (o abre su ficha si ya está).
+const AGENDA_URL = 'https://agenda.silviafernandezpropiedades.com.ar';
+const STATUS_TEXT = { reservada: 'reservada', vendida: 'vendida', alquilado: 'alquilada', en_tasacion: 'en tasación', no_disponible: 'no disponible' };
+function AgendaSection({ personKey }) {
+  const [state, setState] = useState({ loading: true, clients: [], reachable: true });
+  useEffect(() => {
+    let alive = true;
+    setState({ loading: true, clients: [], reachable: true });
+    getLeadPersonAgenda(personKey)
+      .then((r) => { if (alive) setState({ loading: false, clients: r?.clients || [], reachable: r?.reachable !== false }); })
+      .catch(() => { if (alive) setState({ loading: false, clients: [], reachable: false }); });
+    return () => { alive = false; };
+  }, [personKey]);
+  const { loading, clients, reachable } = state;
+  return e('div', { className: 'cq-section cq-agenda' },
+    e('div', { className: 'cq-agenda-head' },
+      e('h3', null, 'Seguimiento en la Agenda'),
+      e('a', { className: 'btn ghost sm', href: `${AGENDA_URL}/?crm=${encodeURIComponent(personKey)}`, target: '_blank', rel: 'noopener' },
+        e(Icons.ExternalLink || Icons.ChevronRight, { width: 13, height: 13 }), clients.length ? 'Abrir en la Agenda' : 'Seguir en la Agenda'),
+    ),
+    loading ? e('p', { className: 'cq-hint' }, 'Buscando en la Agenda…')
+      : !reachable ? e('p', { className: 'cq-hint' }, 'No se pudo consultar la Agenda ahora.')
+      : !clients.length ? e('p', { className: 'cq-hint' }, 'Todavía no tiene seguimiento en la Agenda. «Seguir en la Agenda» la carga allá con sus datos y lo que consultó.')
+      : clients.map((c) => e('div', { key: c._id, className: 'cq-agenda-card' },
+          e('div', { className: 'cq-agenda-top' },
+            e('b', null, c.cliente),
+            c.agentName ? e('span', null, `La sigue ${c.agentName}`) : null,
+          ),
+          c.busca ? e('p', { className: 'cq-agenda-line' }, '🔍 ', c.busca) : null,
+          c.presupuesto ? e('p', { className: 'cq-agenda-line' }, '💰 ', c.presupuesto) : null,
+          c.ofreci && c.ofreci.length
+            ? e('ul', { className: 'cq-agenda-offers' }, c.ofreci.map((o, i) => e('li', { key: i },
+                o.visited ? '✅ ' : '🏠 ',
+                o.crmId ? e('a', { href: `/propiedades/${o.crmId}` }, o.text) : (o.text || 'Propiedad'),
+                o.status && STATUS_TEXT[o.status] ? e('span', { className: 'cq-agenda-status' }, ` (${STATUS_TEXT[o.status]})`) : null,
+                o.comment ? e('span', { className: 'cq-agenda-comment' }, ` — «${o.comment}»`) : null,
+              )))
+            : e('p', { className: 'cq-hint' }, 'Todavía no se le ofreció nada desde la Agenda.'),
+          c.matchCount ? e('p', { className: 'cq-hint' }, `${c.matchCount} propiedad${c.matchCount === 1 ? '' : 'es'} del CRM coincide${c.matchCount === 1 ? '' : 'n'} con lo que busca.`) : null,
+        )),
   );
 }
 
@@ -262,6 +307,8 @@ function PersonPanel({ personKey, agents, onBack, onChanged }) {
         )),
       ),
     ),
+
+    e(AgendaSection, { personKey: person.key }),
 
     e('div', { className: 'cq-section' },
       e('h3', null, 'Historial'),

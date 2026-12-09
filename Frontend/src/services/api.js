@@ -139,6 +139,8 @@ export const getLeadStats = () => request('/leads/stats');
 // Consultas como bandeja (una fila por persona)
 export const getLeadInbox = (params) => request(`/leads/inbox?${new URLSearchParams(params || {}).toString()}`);
 export const getLeadPerson = (key) => request(`/leads/person/${encodeURIComponent(key)}`);
+// X2: lo que tiene esta misma persona en la Agenda (seguimiento del asesor)
+export const getLeadPersonAgenda = (key) => request(`/leads/person/${encodeURIComponent(key)}/agenda`);
 export const contactLeadPerson = (key, channel) => request(`/leads/person/${encodeURIComponent(key)}/contact`, { method: 'POST', body: JSON.stringify({ channel }) });
 export const addLeadPersonNote = (key, text) => request(`/leads/person/${encodeURIComponent(key)}/note`, { method: 'POST', body: JSON.stringify({ text }) });
 export const updateLeadPerson = (key, data) => request(`/leads/person/${encodeURIComponent(key)}`, { method: 'PATCH', body: JSON.stringify(data) });
