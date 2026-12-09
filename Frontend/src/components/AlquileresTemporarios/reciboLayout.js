@@ -61,7 +61,8 @@ export function defaultReceipt({ property, booking, session }) {
   return {
     numero: booking?.receiptNumber || null,
     fecha: today,
-    asesor: String(session?.name || '').trim().split(/\s+/)[0] || '',
+    // El asesor a cargo de la reserva; si no tiene, quien está haciendo el recibo
+    asesor: String(booking?.agentName || session?.name || '').trim().split(/\s+/)[0] || '',
     tratamiento: '',
     nombre: booking?.guestName || '',
     dni: booking?.guestDni || '',

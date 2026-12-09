@@ -3,7 +3,7 @@ import React from 'react';
 import Icons from '../Icons/Icons';
 import EditableField from '../UI/EditableField';
 import FiltersButton from '../UI/FiltersButton';
-import { getProperties, getPropertyById, updateProperty, createBooking, updateBooking, deleteBooking } from '@/services/api';
+import { getProperties, getPropertyById, updateProperty, createBooking, updateBooking, deleteBooking, getAgents } from '@/services/api';
 import { parseAmount, formatMoney } from './reciboLayout';
 import { photoSrc, formatPrice, STATUS_LABELS } from '@/lib/data';
 import {
@@ -38,7 +38,7 @@ const CAPACITY_OPTIONS = [
   { key: 'none', label: 'Sin definir' },
 ];
 
-const EMPTY_BOOKING_FORM = { guestName: '', guestPhone: '', guestDni: '', guests: '', currency: '', total: '', deposit: '', notes: '', status: 'reservado' };
+const EMPTY_BOOKING_FORM = { guestName: '', guestPhone: '', guestDni: '', guests: '', currency: '', total: '', deposit: '', notes: '', status: 'reservado', agentId: '', agentName: '' };
 
 // Moneda por defecto de una reserva: la de la tarifa de esa temporada (diciembre e invierno en
 // pesos, enero a marzo en dólares), igual que el recibo.
@@ -225,8 +225,11 @@ function AvailabilityCalendar({ bookings, selectedRange, onDayClick, editingIdx 
   );
 }
 
-function BookingForm({ range, form, setForm, editing, error, saving, onChangeStart, onChangeEnd, onSubmit, onCancel, rental }) {
+function BookingForm({ range, form, setForm, editing, error, saving, onChangeStart, onChangeEnd, onSubmit, onCancel, rental, agents = [] }) {
   const set = (k) => (ev) => setForm((f) => ({ ...f, [k]: ev.target.value }));
+  // Si el asesor guardado ya no está en la lista (usuario dado de baja), igual se muestra
+  const agentOptions = form.agentId && !agents.some((u) => u._id === form.agentId)
+    ? [...agents, { _id: form.agentId, name: form.agentName || 'Asesor anterior' }] : agents;
 
   const startVal = toISODate(range?.start);
   const endVal = toISODate(range?.end || range?.start);
@@ -289,6 +292,13 @@ function BookingForm({ range, form, setForm, editing, error, saving, onChangeSta
         }, label)),
       ),
     ),
+    e('div', { className: 'field' },
+      e('label', null, 'Asesor a cargo'),
+      e('select', { value: form.agentId || '', onChange: set('agentId') },
+        e('option', { value: '' }, 'Sin asignar'),
+        agentOptions.map((u) => e('option', { key: u._id, value: u._id }, u.name)),
+      ),
+    ),
     e('div', { className: 'field' }, e('label', null, 'Notas'), e('input', { value: form.notes, onChange: set('notes'), placeholder: 'Notas de la reserva' })),
     error && e('div', { className: 'booking-form-error' }, e(Icons.AlertTriangle, { width: 13, height: 13 }), error),
     e('div', { className: 'booking-form-actions' },
@@ -300,10 +310,14 @@ function BookingForm({ range, form, setForm, editing, error, saving, onChangeSta
   );
 }
 
-function ReservationSection({ property, onBookings, initialEditId, initialRange, onReceipt }) {
+function ReservationSection({ property, onBookings, initialEditId, initialRange, onReceipt, session }) {
   const rental = property.temporaryRental || {};
   const bookings = rental.bookings || [];
   const initialIdx = initialEditId ? bookings.findIndex((b) => b._id === initialEditId) : -1;
+  // Reserva nueva: queda a cargo de quien la carga, salvo que se elija otro asesor
+  const newForm = () => ({ ...EMPTY_BOOKING_FORM, agentId: session?.id || '', agentName: session?.name || '' });
+  const [agents, setAgents] = useState([]);
+  useEffect(() => { getAgents().then((a) => setAgents(a || [])).catch(() => {}); }, []);
 
   const [editingIdx, setEditingIdx] = useState(initialIdx >= 0 ? initialIdx : null);
   const [range, setRange] = useState(() => {
@@ -312,7 +326,7 @@ function ReservationSection({ property, onBookings, initialEditId, initialRange,
     if (initialRange?.start) return { start: parseDateOnly(initialRange.start), end: parseDateOnly(initialRange.end) };
     return { start: null, end: null };
   });
-  const [form, setForm] = useState(() => (initialIdx >= 0 ? pickForm(bookings[initialIdx]) : EMPTY_BOOKING_FORM));
+  const [form, setForm] = useState(() => (initialIdx >= 0 ? pickForm(bookings[initialIdx]) : newForm()));
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirmIdx, setConfirmIdx] = useState(null);
@@ -325,13 +339,14 @@ function ReservationSection({ property, onBookings, initialEditId, initialRange,
       guests: b.guests ? String(b.guests) : '', currency: b.currency || '',
       total: amountText(b.total), deposit: amountText(b.deposit),
       notes: b.notes || '', status: b.status || 'reservado',
+      agentId: b.agentId ? String(b.agentId) : '', agentName: b.agentName || '',
     };
   }
 
   function resetForm() {
     setEditingIdx(null);
     setRange({ start: null, end: null });
-    setForm(EMPTY_BOOKING_FORM);
+    setForm(newForm());
     setError('');
   }
 
@@ -373,6 +388,7 @@ function ReservationSection({ property, onBookings, initialEditId, initialRange,
       currency: blocked ? null : (form.currency || defaultCurrency(rental, startIso)),
       total: blocked ? null : parseAmount(form.total),
       deposit: blocked ? null : parseAmount(form.deposit),
+      agentId: form.agentId || '',
     };
 
     setSaving(true);
@@ -427,6 +443,7 @@ function ReservationSection({ property, onBookings, initialEditId, initialRange,
       ),
       b.status !== 'bloqueado' && e(BookingMoney, { b }),
       b.notes && e('div', { className: 'booking-item-notes' }, e(Icons.FileText, { width: 12, height: 12 }), b.notes),
+      b.agentName && e('div', { className: 'booking-item-agent' }, 'Asesor a cargo: ', e('strong', null, b.agentName)),
       (b.createdByName || b.updatedByName) && e('div', { className: 'booking-item-author' },
         b.createdByName ? `Cargada por ${b.createdByName}` : '',
         b.updatedByName && b.history?.length > 1 ? `${b.createdByName ? ' · ' : ''}último cambio: ${b.updatedByName}` : ''),
@@ -437,7 +454,7 @@ function ReservationSection({ property, onBookings, initialEditId, initialRange,
     e('div', { className: 'rental-avail-grid' },
       e('div', { className: 'rental-avail-calendar' }, e(AvailabilityCalendar, { bookings, selectedRange: range, onDayClick: handleDayClick, editingIdx })),
       e('div', { className: 'rental-avail-form', ref: formRef }, e(BookingForm, {
-        range, form, setForm, editing: editingIdx != null, error, saving, rental,
+        range, form, setForm, editing: editingIdx != null, error, saving, rental, agents,
         onChangeStart: (d) => { setError(''); setRange((r) => ({ ...r, start: d })); },
         onChangeEnd: (d) => { setError(''); setRange((r) => ({ ...r, end: d })); },
         onSubmit: handleSubmit,
@@ -661,7 +678,7 @@ function TemporaryRentalModal({ property: initialProperty, initialTab = 'tarifas
               e(MonthRateCard, { title: 'Marzo', rate: rates.marzo, path: 'temporaryRental.seasonalRates.marzo', defaultCurrency: 'USD', onSaveField: saveField }),
             ),
 
-            innerTab === 'reserva' && e(ReservationSection, { property, onBookings: applyBookings, initialEditId, initialRange, onReceipt: setReceiptFor }),
+            innerTab === 'reserva' && e(ReservationSection, { property, onBookings: applyBookings, initialEditId, initialRange, onReceipt: setReceiptFor, session }),
           ),
         ),
       ),
@@ -966,7 +983,7 @@ function ReservasPanel({ onOpen, refreshKey, capacity, onCapacityChange, session
       return true;
     })
     .filter(({ property: p, booking: b }) => !search
-      || normalizeSearch(`${b.guestName} ${b.guestPhone} ${b.notes} ${propertyTitle(p)} ${p.address} ${p.temporaryRental?.localidad}`).includes(normalizeSearch(search)))
+      || normalizeSearch(`${b.guestName} ${b.guestPhone} ${b.notes} ${b.agentName || ''} ${propertyTitle(p)} ${p.address} ${p.temporaryRental?.localidad}`).includes(normalizeSearch(search)))
     .sort((x, y) => (view === 'past' ? -1 : 1) * x.booking.startDate.localeCompare(y.booking.startDate));
 
   // Agrupadas por mes de entrada para que se lea como una agenda
@@ -1032,12 +1049,13 @@ function ReservasPanel({ onOpen, refreshKey, capacity, onCapacityChange, session
             ),
           ),
         ),
-        (b.guestName || b.guestPhone || b.notes) && e('div', { className: 'res-guest' },
+        (b.guestName || b.guestPhone || b.notes || b.agentName) && e('div', { className: 'res-guest' },
           b.guestName && e('span', null, e(Icons.User, { width: 12, height: 12 }), b.guestName),
           b.guestPhone && (wa
             ? e('a', { href: wa, target: '_blank', rel: 'noopener noreferrer', className: 'booking-wa', title: 'Escribir por WhatsApp', onClick: (ev) => ev.stopPropagation() }, e(Icons.WhatsApp, { width: 12, height: 12 }), b.guestPhone)
             : e('span', null, e(Icons.Phone, { width: 12, height: 12 }), b.guestPhone)),
           b.notes && e('span', { className: 'res-notes' }, e(Icons.FileText, { width: 12, height: 12 }), b.notes),
+          b.agentName && e('span', { className: 'res-agent' }, 'Asesor: ', e('strong', null, b.agentName)),
         ),
       ),
       e('span', { className: 'res-open', 'aria-hidden': true }, e(Icons.Chevron, { width: 16, height: 16 })),

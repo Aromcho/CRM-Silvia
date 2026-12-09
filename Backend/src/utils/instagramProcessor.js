@@ -51,6 +51,12 @@ function contactLines(text) {
   return String(text || '').split('\n').map((l) => l.trim()).filter((l) => CONTACT_LINE_RX.test(l));
 }
 
+// Contactos que solo aparecen en los mensajes de venta
+const SALE_ONLY_CONTACT_RX = /^\s*(silvia|pablo)\s*:\s*\+?\d/i;
+export function stripSaleOnlyContacts(text) {
+  return String(text || '').split('\n').filter((l) => !SALE_ONLY_CONTACT_RX.test(l)).join('\n');
+}
+
 const opKind = (p) => {
   const ops = p?.operations || [];
   if (ops.some((o) => /venta|sale/i.test(o.operation_type || ''))) return 'venta';
@@ -101,7 +107,7 @@ export function defaultPostMessage(config, property) {
     const msg = propertyDmMessage(property, config);
     if (msg) return msg.replace(/\{link\}/g, propertyUrl(property.id));
     const rentRule = rules.find((r) => r.key === 'alquiler');
-    return buildDmText(rentRule?.message || '', property.id, config?.propertyLinkTemplate);
+    return buildDmText(stripSaleOnlyContacts(rentRule?.message || ''), property.id, config?.propertyLinkTemplate);
   }
   const rule = rules.find((r) => r.key === 'info') || rules.find((r) => r.key !== 'alquiler') || rules[0];
   return rule?.message || '';
@@ -216,13 +222,16 @@ export async function processCommentEvent(entry, value) {
   const propertyId = mapping?.property_id;
   // Prioridad: mensaje editado para este post > mensaje armado con los datos de la propiedad > mensaje de la regla
   let ruleMessage = match.rule.message;
+  const prop = propertyId ? await Property.findOne({ id: propertyId }, PROPERTY_DM_FIELDS).lean() : null;
   if (mapping?.custom_message?.trim()) {
     ruleMessage = mapping.custom_message;
-  } else if (propertyId) {
-    const prop = await Property.findOne({ id: propertyId }, PROPERTY_DM_FIELDS).lean();
-    const saleMsg = prop ? propertyDmMessage(prop, config) : null;
+  } else if (prop) {
+    const saleMsg = propertyDmMessage(prop, config);
     if (saleMsg) ruleMessage = saleMsg;
   }
+  // Silvia y Pablo solo van en los DMs de VENTA
+  const isSale = prop ? opKind(prop) === 'venta' : match.rule.key !== 'alquiler';
+  if (!isSale) ruleMessage = stripSaleOnlyContacts(ruleMessage);
 
   let skipReason = null;
   if (!config.enabled) skipReason = 'Automatización apagada';

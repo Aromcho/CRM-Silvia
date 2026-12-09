@@ -110,6 +110,7 @@ function BookingPopover({ row, item, onEdit, onDelete, onReceipt, onClose }) {
         wa
           ? e(React.Fragment, null, e(Icons.WhatsApp, { width: 13, height: 13 }), e('a', { href: wa, target: '_blank', rel: 'noopener noreferrer', className: 'booking-wa' }, b.guestPhone))
           : e(React.Fragment, null, e(Icons.Phone, { width: 13, height: 13 }), e('span', null, b.guestPhone))),
+      b.agentName && e('div', { className: 'tl-pop-row' }, e(Icons.User, { width: 13, height: 13 }), e('span', null, 'Asesor a cargo: ', e('strong', null, b.agentName))),
       b.notes?.trim() && e('div', { className: 'tl-pop-row notes' }, e(Icons.FileText, { width: 13, height: 13 }), e('span', null, b.notes)),
     ),
 

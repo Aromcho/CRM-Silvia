@@ -28,6 +28,10 @@
 .rd-contact.wa { background: #e7f9ef; color: #15784f; }
 .rd-contact.call { background: #eff6ff; color: #2563eb; }
 .rd-contact:hover { filter: brightness(.96); }
+.rd-agent { margin: 0; font-size: 14px; color: var(--ink); }
+.rd-agent strong { font-weight: 700; }
+.rd-agent-none { color: var(--ink-3); font-style: italic; }
+.rd-agent-sub { font-size: 12px; color: var(--ink-3); }
 .rd-notes { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink-2); background: var(--surface-2); border-radius: 10px; padding: 10px 12px; white-space: pre-wrap; }
 
 .rd-property {

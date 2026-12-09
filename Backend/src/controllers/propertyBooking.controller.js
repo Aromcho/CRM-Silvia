@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import Property from '../models/Property.model.js';
 import Activity from '../models/Activity.model.js';
+import User from '../models/User.model.js';
 import { nextSequence } from '../models/Sequence.model.js';
 
 // Reservas de temporada (C6), una por una. Antes el CRM reescribía la lista entera de reservas de la
@@ -9,11 +10,21 @@ import { nextSequence } from '../models/Sequence.model.js';
 // propia consulta a Mongo (no puede colarse otra reserva entre el control y el guardado) y cada
 // cambio queda en el historial de la reserva con su autor.
 
-const FIELDS = ['startDate', 'endDate', 'guestName', 'guestPhone', 'guestDni', 'guests', 'currency', 'total', 'deposit', 'notes', 'status'];
+const FIELDS = ['startDate', 'endDate', 'guestName', 'guestPhone', 'guestDni', 'guests', 'currency', 'total', 'deposit', 'notes', 'status', 'agentId'];
 const LABELS = {
   startDate: 'entrada', endDate: 'salida', guestName: 'huésped', guestPhone: 'teléfono', guestDni: 'DNI',
   guests: 'personas', currency: 'moneda', total: 'total', deposit: 'seña', notes: 'notas', status: 'estado',
+  agentId: 'asesor a cargo',
 };
+
+// El nombre del asesor sale siempre del usuario (no se confía en lo que manda el navegador)
+async function withAgent(data) {
+  if (!('agentId' in data)) return data;
+  const u = data.agentId ? await User.findById(data.agentId, { name: 1 }).lean() : null;
+  data.agentId = u ? u._id : null;
+  data.agentName = u?.name || '';
+  return data;
+}
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
 function toDay(v) {
@@ -41,6 +52,7 @@ function pick(body = {}, partial = false) {
     else if (k === 'guests') { const n = parseInt(v, 10); out[k] = Number.isFinite(n) && n > 0 && n < 100 ? n : null; }
     else if (k === 'status') out[k] = v === 'bloqueado' ? 'bloqueado' : 'reservado';
     else if (k === 'currency') out[k] = ['USD', 'ARS'].includes(v) ? v : null;
+    else if (k === 'agentId') out[k] = v && mongoose.isValidObjectId(String(v)) ? new mongoose.Types.ObjectId(String(v)) : null;
     else out[k] = v == null ? '' : String(v).trim().slice(0, 500);
   }
   return out;
@@ -53,6 +65,7 @@ function fmt(d) {
 }
 
 function same(a, b) {
+  if (a instanceof mongoose.Types.ObjectId || b instanceof mongoose.Types.ObjectId) return String(a ?? '') === String(b ?? '');
   if (a instanceof Date || b instanceof Date) return (a ? new Date(a).getTime() : null) === (b ? new Date(b).getTime() : null);
   return (a ?? '') === (b ?? '');
 }
@@ -96,6 +109,9 @@ export async function createBooking(req, res, next) {
     const data = pick(req.body);
     if (!data.startDate || !data.endDate) return res.status(400).json({ message: 'Faltan las fechas de entrada y salida.' });
     if (data.endDate < data.startDate) [data.startDate, data.endDate] = [data.endDate, data.startDate];
+    // Si no se eligió asesor, queda a cargo quien la carga
+    if (!('agentId' in (req.body || {})) && req.user?.id && mongoose.isValidObjectId(req.user.id)) data.agentId = new mongoose.Types.ObjectId(req.user.id);
+    await withAgent(data);
     const _id = new mongoose.Types.ObjectId();
     const now = new Date();
     const booking = {
@@ -112,7 +128,7 @@ export async function createBooking(req, res, next) {
       const msg = await clashMessage(id, data.startDate, data.endDate);
       return res.status(msg ? 409 : 404).json({ message: msg || 'Propiedad no encontrada' });
     }
-    log(req, updated, `${req.user?.name || 'Alguien'} cargó ${data.status === 'bloqueado' ? 'un bloqueo' : 'una reserva'} en ${title(updated)}: ${fmt(data.startDate)} → ${fmt(data.endDate)}${data.guestName ? ` (${data.guestName})` : ''}`, { bookingId: String(_id) });
+    log(req, updated, `${req.user?.name || 'Alguien'} cargó ${data.status === 'bloqueado' ? 'un bloqueo' : 'una reserva'} en ${title(updated)}: ${fmt(data.startDate)} → ${fmt(data.endDate)}${data.guestName ? ` (${data.guestName})` : ''}${data.agentName ? ` · a cargo de ${data.agentName}` : ''}`, { bookingId: String(_id) });
     respond(res, updated, _id, 201);
   } catch (error) {
     next(error);
@@ -136,7 +152,8 @@ export async function updateBooking(req, res, next) {
     if (!start || !end) return res.status(400).json({ message: 'Faltan las fechas de entrada y salida.' });
     if (end < start) return res.status(400).json({ message: 'La salida no puede ser antes de la entrada.' });
 
-    const changes = Object.keys(data).filter((k) => !same(data[k], old[k])).map((k) => LABELS[k]);
+    await withAgent(data);
+    const changes = Object.keys(data).filter((k) => LABELS[k] && !same(data[k], old[k])).map((k) => LABELS[k]);
     if (!changes.length) return respond(res, await Property.findOne({ id }).lean(), bid);
 
     const set = { 'temporaryRental.bookings.$[b].updatedAt': new Date(), 'temporaryRental.bookings.$[b].updatedByName': req.user?.name };

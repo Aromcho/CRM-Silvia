@@ -66,6 +66,14 @@ export default function ReservaDetalle({ property: p, booking: b, onClose, onEdi
           ),
         ),
 
+        e('section', { className: 'rd-section' },
+          e('h3', null, 'Asesor a cargo'),
+          e('p', { className: 'rd-agent' },
+            b.agentName ? e('strong', null, b.agentName) : e('span', { className: 'rd-agent-none' }, 'Sin asignar'),
+            b.createdByName && e('span', { className: 'rd-agent-sub' }, ` · cargada por ${b.createdByName}`),
+          ),
+        ),
+
         b.notes?.trim() && e('section', { className: 'rd-section' },
           e('h3', null, 'Notas'),
           e('p', { className: 'rd-notes' }, b.notes),

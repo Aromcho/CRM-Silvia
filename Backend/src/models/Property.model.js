@@ -56,6 +56,9 @@ const rentalBookingSchema = new Schema({
   deposit: Number,
   notes: String,
   status: { type: String, enum: ['reservado', 'bloqueado'], default: 'reservado' },
+  // Asesor a cargo: quién tomó/gestionó la reserva (no siempre es quien la cargó en el CRM)
+  agentId: { type: Schema.Types.ObjectId, ref: 'User' },
+  agentName: String,
   receiptNumber: Number,
   receiptIssuedAt: Date,
   createdById: { type: Schema.Types.ObjectId, ref: 'User' },
