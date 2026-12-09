@@ -442,10 +442,12 @@ export async function createProperty(req, res, next) {
     if (!type_name) return res.status(400).json({ message: 'El tipo de propiedad es obligatorio' });
     if (!operation_type) return res.status(400).json({ message: 'La operación es obligatoria' });
 
+    // La Agenda («Crear en el CRM») la crea directamente en tasación, así nunca aparece en la web ni un instante
+    const initialStatus = ['disponible', 'en_tasacion'].includes(req.body.status) ? req.body.status : 'disponible';
     const property = await Property.create({
       id: await nextManualPropertyId(),
       is_manual: true,
-      status: 'disponible',
+      status: initialStatus,
       created_at: new Date(),
       address,
       publication_title: publication_title || '',
