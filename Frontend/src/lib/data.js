@@ -31,6 +31,11 @@ export const LOCATION_SUGGESTIONS = [
   'Argentina | Costa Atlantica | Villa Gesell',
 ];
 
+// Valores sugeridos para «Barrio / zona» (location.name): es lo que se ve en las tarjetas del CRM y la
+// web y con lo que filtran los buscadores. Colonia Marina es un barrio de Villa Gesell (su «Ubicación»
+// va como Villa Gesell); la web la incluye al filtrar por Villa Gesell.
+export const BARRIO_SUGGESTIONS = ['Mar Azul', 'Mar de las Pampas', 'Las Gaviotas', 'Villa Gesell', 'Colonia Marina'];
+
 export const API_BASE =process.env.NEXT_PUBLIC_API_URL?.replace('/api', '') || 'http://localhost:7003';
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.silviafernandezpropiedades.com.ar';
 

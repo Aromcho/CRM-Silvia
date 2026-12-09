@@ -347,6 +347,8 @@ function normalizeLocationName(str) {
 // la ciudad del cat\u00e1logo m\u00e1s cercana, solo a fines de la publicaci\u00f3n en MercadoLibre.
 const ML_LOCATION_ALIASES = {
   'las gaviotas': 'mar azul',
+  // Barrio de Villa Gesell (lotes de Av. Circunvalación): si ML no lo tiene como ciudad, va como Villa Gesell
+  'colonia marina': 'villa gesell',
 };
 
 async function getMlLocationIndex() {

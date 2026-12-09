@@ -15,7 +15,7 @@ import {
   getMercadoLibreListingTypes, upgradeMercadoLibreListingType, getMercadoLibreAvailableUpgrades,
   syncPropertyZonaProp, upgradeZonaPropPlan,
 } from '@/services/api';
-import { photoSrc, formatPrice, STATUS_LABELS, propertyWebUrl, LOCATION_SUGGESTIONS } from '@/lib/data';
+import { photoSrc, formatPrice, STATUS_LABELS, propertyWebUrl, LOCATION_SUGGESTIONS, BARRIO_SUGGESTIONS } from '@/lib/data';
 import './Propiedades.css';
 import './PropertyDetail.css';
 
@@ -872,7 +872,7 @@ export default function PropertyDetail({ property: initialProperty, onBack, onCl
             ),
             e('div', { className: 'detail-summary-row' },
               e('div', { className: 'prop-info-label' }, e(Icons.MapPin, { width: 12, height: 12 }), 'Barrio / zona'),
-              e(EditableField, { value: property.location?.name, onSave: (v) => saveField('location.name', v) }),
+              e(EditableField, { value: property.location?.name, onSave: (v) => saveField('location.name', v), suggestions: BARRIO_SUGGESTIONS }),
             ),
           ),
           e('select', {

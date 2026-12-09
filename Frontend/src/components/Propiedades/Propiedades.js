@@ -2,7 +2,7 @@
 import React from 'react';
 import Icons from '../Icons/Icons';
 import { getProperties, getPropertyById, updatePropertyStatus, createProperty, getPropertyTabCounts } from '@/services/api';
-import { propertyWebUrl, LOCATION_SUGGESTIONS } from '@/lib/data';
+import { propertyWebUrl, LOCATION_SUGGESTIONS, BARRIO_SUGGESTIONS } from '@/lib/data';
 import SuggestionChips from '../UI/SuggestionChips';
 import FiltersButton from '../UI/FiltersButton';
 import './Propiedades.css';
@@ -324,7 +324,8 @@ function NewPropertyModal({ onClose, onCreated }) {
           ),
           e('div', { className: 'field' },
             e('label', null, 'Barrio / zona'),
-            e('input', { type: 'text', value: form.location_name, onChange: set('location_name') }),
+            e('input', { type: 'text', value: form.location_name, onChange: set('location_name'), placeholder: 'Ej: Mar Azul' }),
+            e(SuggestionChips, { options: BARRIO_SUGGESTIONS, value: form.location_name, onPick: (v) => setForm((f) => ({ ...f, location_name: v })) }),
           ),
           e('div', { className: 'field' },
             e('label', null, 'Operación *'),

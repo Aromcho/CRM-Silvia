@@ -2,11 +2,18 @@
 import React from 'react';
 import QRCode from 'qrcode';
 import Icons from '../Icons/Icons';
-import { getProperties } from '@/services/api';
+import { getProperties, getPropertyById, getAgents, updateProperty } from '@/services/api';
 import './Mostrador.css';
 
 const e = React.createElement;
-const { useState, useCallback, useRef } = React;
+const { useState, useCallback, useRef, useEffect } = React;
+
+// Dos hojas a partir de la misma lista: la del cliente (se la lleva) y la copia interna (queda en la
+// oficina, con los datos que hay que tener a mano al mostrar: llave, alarma, dueño, notas).
+const COPIES = [
+  { key: 'cliente', label: 'Hoja del cliente' },
+  { key: 'interna', label: 'Copia interna' },
+];
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL?.replace('/api', '') || 'http://localhost:7003';
 const SUCURSALES = ['Mar Azul', 'Mar de las Pampas'];
@@ -90,7 +97,66 @@ function SurfaceBadge({ icon, value, label }) {
   );
 }
 
-function PrintRow({ property, qrSrc, onRemove }) {
+// Datos internos de la ficha que sirven al mostrar. La lista del buscador no los trae (proyección
+// corta), por eso se piden con getPropertyById al agregar cada propiedad.
+function internalFacts(property, full) {
+  const d = full || {};
+  const rental = d.temporaryRental || {};
+  const producer = [d.producer?.name, d.producer?.phone].filter(Boolean).join(' · ');
+  return [
+    ['Ref.', `#${property.id}${d.reference_code ? ` · ${d.reference_code}` : ''}`],
+    ['Llave', d.internal_data?.key_location],
+    ['Alarma', rental.alarmCode],
+    ['Dueño', rental.ownerPhone],
+    ['Productor', producer],
+    ['Comentarios', d.internal_data?.internal_comments],
+  // Tokko dejó «Unknown» como valor por defecto en varios campos internos: no es un dato
+  ].filter(([, v]) => v != null && String(v).trim() && !/^(unknown|n\/a|-+)$/i.test(String(v).trim()));
+}
+
+// En la hoja del cliente el teléfono del asesor sale solo si es un número completo (con característica)
+function clientPhone(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length >= 10 ? String(phone).trim() : '';
+}
+
+function InternalBlock({ property, full, note, noteState, onNoteChange, onSaveNote }) {
+  const facts = internalFacts(property, full);
+  const current = note ?? '';
+  const unchanged = current.trim() === String(full?.notes || '').trim();
+  const buttonLabel = noteState === 'saving' ? 'Guardando…'
+    : unchanged ? (noteState === 'saved' ? 'Guardado en la ficha' : 'Igual que en la ficha')
+      : 'Guardar en la ficha';
+
+  return e('div', { className: 'mostrador-internal' },
+    !full && e('div', { className: 'mostrador-internal-loading no-print' }, 'Cargando datos internos…'),
+    facts.length > 0 && e('dl', { className: 'mostrador-internal-facts' },
+      facts.map(([k, v]) => e(React.Fragment, { key: k }, e('dt', null, k), e('dd', null, String(v)))),
+    ),
+    e('div', { className: 'mostrador-internal-label' }, 'Datos para mostrar'),
+    e('textarea', {
+      className: 'mostrador-internal-notes no-print', rows: 4, value: current,
+      placeholder: 'Pegá o escribí lo que hay que saber al mostrar esta casa…',
+      onChange: (ev) => onNoteChange(property.id, ev.target.value),
+    }),
+    // El textarea no se imprime bien (corta el texto largo): en papel va este bloque con el mismo texto
+    e('div', { className: 'mostrador-internal-notes-print print-only' }, current.trim() || '—'),
+    e('div', { className: 'mostrador-internal-actions no-print' },
+      e('button', {
+        type: 'button', className: 'btn ghost xs', onClick: () => onSaveNote(property.id),
+        disabled: !full || unchanged || noteState === 'saving',
+      }, unchanged && noteState === 'saved' ? e(Icons.Check, { width: 12, height: 12 }) : null, buttonLabel),
+      e('span', { className: 'mostrador-internal-hint' }, 'Se guarda en «Notas del equipo» de la ficha y aparece la próxima vez.'),
+    ),
+    noteState === 'error' && e('div', { className: 'mostrador-internal-error no-print' }, 'No se pudo guardar. Probá de nuevo.'),
+    e('div', { className: 'mostrador-print-lines short' },
+      e('div', { className: 'mostrador-print-line' }),
+      e('div', { className: 'mostrador-print-line' }),
+    ),
+  );
+}
+
+function PrintRow({ property, qrSrc, onRemove, copy, full, note, noteState, onNoteChange, onSaveNote }) {
   const src = photoSrc(property.photos?.[0]);
   const totalSurface = firstPositiveSurface(property.surface, property.total_surface);
   const coveredSurface = firstPositiveSurface(property.roofed_surface);
@@ -121,11 +187,13 @@ function PrintRow({ property, qrSrc, onRemove }) {
 
     e('div', { className: 'mostrador-print-info' },
       e('div', { className: 'mostrador-print-address' }, property.address || property.publication_title || 'Sin dirección'),
-      e('div', { className: 'mostrador-print-lines' },
-        e('div', { className: 'mostrador-print-line' }),
-        e('div', { className: 'mostrador-print-line' }),
-        e('div', { className: 'mostrador-print-line' }),
-      ),
+      copy === 'interna'
+        ? e(InternalBlock, { property, full, note, noteState, onNoteChange, onSaveNote })
+        : e('div', { className: 'mostrador-print-lines' },
+            e('div', { className: 'mostrador-print-line' }),
+            e('div', { className: 'mostrador-print-line' }),
+            e('div', { className: 'mostrador-print-line' }),
+          ),
     ),
 
     e('div', { className: 'mostrador-print-qr' },
@@ -137,14 +205,64 @@ function PrintRow({ property, qrSrc, onRemove }) {
   );
 }
 
-export default function Mostrador() {
+export default function Mostrador({ session }) {
   const [sucursal, setSucursal] = useState(SUCURSALES[0]);
   const [search, setSearch] = useState('');
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState([]);
   const [qrMap, setQrMap] = useState({});
+  // Quién atendió (por defecto, quien está logueado), para quién es la lista y qué hoja se ve/imprime
+  const [agents, setAgents] = useState([]);
+  const [agentId, setAgentId] = useState(session?.id || '');
+  const [cliente, setCliente] = useState('');
+  const [copy, setCopy] = useState('cliente');
+  // Copia interna: ficha completa de cada propiedad, borrador de notas y estado del guardado
+  const [fullMap, setFullMap] = useState({});
+  const [notes, setNotes] = useState({});
+  const [noteStates, setNoteStates] = useState({});
   const searchRef = useRef(null);
+
+  useEffect(() => { getAgents().then((a) => setAgents(a || [])).catch(() => {}); }, []);
+  useEffect(() => { if (!agentId && session?.id) setAgentId(session.id); }, [session?.id]);
+
+  const agent = agents.find((a) => String(a._id) === String(agentId)) || null;
+  const agentName = agent?.name || (String(agentId) === String(session?.id) ? session?.name : '') || '';
+  const agentPhone = clientPhone(agent?.phoneNumber);
+
+  async function loadFull(id) {
+    try {
+      const full = await getPropertyById(id);
+      if (!full) return;
+      setFullMap((prev) => ({ ...prev, [id]: full }));
+      setNotes((prev) => (prev[id] !== undefined ? prev : { ...prev, [id]: full.notes || '' }));
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  function changeNote(id, value) {
+    setNotes((prev) => ({ ...prev, [id]: value }));
+    setNoteStates((prev) => ({ ...prev, [id]: undefined }));
+  }
+
+  async function saveNote(id) {
+    const value = (notes[id] || '').trim();
+    setNoteStates((prev) => ({ ...prev, [id]: 'saving' }));
+    try {
+      const updated = await updateProperty(id, { notes: value });
+      setFullMap((prev) => ({ ...prev, [id]: { ...(prev[id] || {}), notes: updated?.notes ?? value } }));
+      setNotes((prev) => ({ ...prev, [id]: updated?.notes ?? value }));
+      setNoteStates((prev) => ({ ...prev, [id]: 'saved' }));
+    } catch (err) {
+      console.error(err);
+      setNoteStates((prev) => ({ ...prev, [id]: 'error' }));
+    }
+  }
+
+  function printCopy() {
+    window.print();
+  }
 
   const runSearch = useCallback(async () => {
     if (!search.trim()) { setResults([]); return; }
@@ -165,6 +283,7 @@ export default function Mostrador() {
 
   async function addProperty(property) {
     setSelected((prev) => (prev.some((p) => p.id === property.id) ? prev : [...prev, property]));
+    if (!fullMap[property.id]) loadFull(property.id);
     if (qrMap[property.id]) return;
     try {
       const dataUrl = await QRCode.toDataURL(`${WEBSITE_URL}/propiedad/${property.id}`, {
@@ -192,10 +311,34 @@ export default function Mostrador() {
           className: 'filter-select', value: sucursal, onChange: (ev) => setSucursal(ev.target.value),
           title: 'Sucursal (aparece en el encabezado de la hoja impresa)',
         }, SUCURSALES.map((s) => e('option', { key: s, value: s }, s))),
+        e('select', {
+          className: 'filter-select', value: agentId, onChange: (ev) => setAgentId(ev.target.value),
+          title: 'Quién atendió (sale en las dos hojas)',
+        },
+          e('option', { value: '' }, 'Atendió: sin elegir'),
+          agents.map((a) => e('option', { key: a._id, value: a._id }, `Atendió: ${a.name}`)),
+        ),
         e('button', {
-          className: 'btn primary sm', onClick: () => window.print(), disabled: selected.length === 0,
-        }, e(Icons.Printer, { width: 13, height: 13 }), 'Imprimir'),
+          className: 'btn primary sm', onClick: printCopy, disabled: selected.length === 0,
+        }, e(Icons.Printer, { width: 13, height: 13 }), copy === 'interna' ? 'Imprimir copia interna' : 'Imprimir hoja del cliente'),
       ),
+    ),
+
+    e('div', { className: 'mostrador-copy-bar no-print' },
+      e('div', { className: 'mostrador-copy-toggle', role: 'tablist', 'aria-label': 'Qué hoja ver e imprimir' },
+        COPIES.map((c) => e('button', {
+          key: c.key, type: 'button', role: 'tab', 'aria-selected': copy === c.key,
+          className: copy === c.key ? 'active' : '', onClick: () => setCopy(c.key),
+        }, c.label)),
+      ),
+      e('input', {
+        className: 'mostrador-client-input', value: cliente, onChange: (ev) => setCliente(ev.target.value),
+        placeholder: 'Cliente (opcional, sale en la copia interna)', 'aria-label': 'Nombre del cliente',
+      }),
+      e('span', { className: 'mostrador-copy-hint' },
+        copy === 'interna'
+          ? 'Para la oficina: llave, alarma, dueño y las notas de cada casa. No se entrega al cliente.'
+          : 'Se la lleva el cliente: fotos, datos, QR a la ficha, quién lo atendió y la fecha.'),
     ),
 
     e('div', { className: 'mostrador-search-panel no-print' },
@@ -218,13 +361,22 @@ export default function Mostrador() {
       ),
     ),
 
-    e('div', { className: 'mostrador-print-area' },
+    e('div', { className: `mostrador-print-area${copy === 'interna' ? ' is-internal' : ''}` },
       e('div', { className: 'mostrador-print-topbar' }),
       e('div', { className: 'mostrador-print-header' },
         e('img', { className: 'mostrador-print-logo', src: '/logo.webp', alt: 'Silvia Fernández Propiedades' }),
         e('div', { className: 'mostrador-print-header-text' },
-          e('div', { className: 'mostrador-print-title' }, 'Propiedades seleccionadas'),
+          e('div', { className: 'mostrador-print-title' },
+            copy === 'interna' ? 'Copia interna · no entregar al cliente' : 'Propiedades seleccionadas'),
           e('div', { className: 'mostrador-print-meta' }, `Sucursal: ${sucursal}   ·   ${todayLabel()}`),
+          (agentName || (copy === 'interna' && cliente.trim())) && e('div', { className: 'mostrador-print-agent' },
+            agentName && e('span', null,
+              e(Icons.User, { width: 12, height: 12 }),
+              copy === 'interna' ? `Atendió: ${agentName}` : `Te atendió: ${agentName}`,
+              agentPhone && copy !== 'interna' ? ` · ${agentPhone}` : '',
+            ),
+            copy === 'interna' && cliente.trim() && e('span', null, `Cliente: ${cliente.trim()}`),
+          ),
         ),
       ),
 
@@ -234,7 +386,11 @@ export default function Mostrador() {
             e('p', null, 'Buscá y agregá propiedades para armar la lista para imprimir'),
           )
         : e('div', { className: 'mostrador-print-list' },
-            selected.map((p) => e(PrintRow, { key: p.id, property: p, qrSrc: qrMap[p.id], onRemove: removeProperty })),
+            selected.map((p) => e(PrintRow, {
+              key: p.id, property: p, qrSrc: qrMap[p.id], onRemove: removeProperty, copy,
+              full: fullMap[p.id], note: notes[p.id], noteState: noteStates[p.id],
+              onNoteChange: changeNote, onSaveNote: saveNote,
+            })),
           ),
 
       e('div', { className: 'mostrador-print-footer' },
