@@ -159,6 +159,16 @@
 .mostrador-internal-facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; font-size: 11.5px; }
 .mostrador-internal-facts dt { font-weight: 800; color: var(--green-800); text-transform: uppercase; font-size: 9.5px; letter-spacing: .3px; padding-top: 2px; }
 .mostrador-internal-facts dd { margin: 0; font-weight: 600; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.mostrador-fact { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mostrador-fact-input {
+  flex: 1 1 180px; min-width: 0; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface-2); font: inherit; font-size: 12px; font-weight: 600; color: var(--ink);
+}
+.mostrador-fact-input:focus { outline: none; border-color: var(--green-700); background: var(--surface); }
+.mostrador-fact-input::placeholder { font-weight: 500; color: var(--ink-3); }
+.mostrador-fact-state { font-size: 10.5px; font-weight: 700; color: var(--ink-3); white-space: nowrap; }
+.mostrador-fact-state.saved { color: var(--green-700); }
+.mostrador-fact-state.error { color: #d8504a; }
 .mostrador-internal-label { font-size: 9.5px; font-weight: 800; color: var(--green-800); text-transform: uppercase; letter-spacing: .3px; margin-top: 4px; }
 .mostrador-internal-notes {
   width: 100%; min-height: 72px; resize: vertical; padding: 8px 10px; border: 1px solid var(--line);

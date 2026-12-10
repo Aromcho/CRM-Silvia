@@ -99,19 +99,57 @@ function SurfaceBadge({ icon, value, label }) {
 
 // Datos internos de la ficha que sirven al mostrar. La lista del buscador no los trae (proyección
 // corta), por eso se piden con getPropertyById al agregar cada propiedad.
+// Tokko dejó «Unknown» como valor por defecto en varios campos internos: no es un dato
+const cleanFact = (v) => (v != null && String(v).trim() && !/^(unknown|n\/a|-+)$/i.test(String(v).trim()) ? String(v).trim() : '');
+
 function internalFacts(property, full) {
   const d = full || {};
-  const rental = d.temporaryRental || {};
   const producer = [d.producer?.name, d.producer?.phone].filter(Boolean).join(' · ');
   return [
     ['Ref.', `#${property.id}${d.reference_code ? ` · ${d.reference_code}` : ''}`],
-    ['Llave', d.internal_data?.key_location],
-    ['Alarma', rental.alarmCode],
-    ['Dueño', rental.ownerPhone],
     ['Productor', producer],
     ['Comentarios', d.internal_data?.internal_comments],
-  // Tokko dejó «Unknown» como valor por defecto en varios campos internos: no es un dato
-  ].filter(([, v]) => v != null && String(v).trim() && !/^(unknown|n\/a|-+)$/i.test(String(v).trim()));
+  ].filter(([, v]) => cleanFact(v));
+}
+
+// Llave, alarma y dueño se cargan desde acá mismo y quedan en la ficha (los mismos campos que
+// «Ubicación de llave» de la ficha y «Clave de alarma» / «Teléfono del dueño» de Alquileres temporarios):
+// la próxima vez que se agrega la casa al mostrador aparecen solos.
+const EDITABLE_FACTS = [
+  { label: 'Llave', path: 'internal_data.key_location', get: (d) => d.internal_data?.key_location, placeholder: '¿Dónde está la llave?' },
+  { label: 'Alarma', path: 'temporaryRental.alarmCode', get: (d) => d.temporaryRental?.alarmCode, placeholder: 'Clave de la alarma' },
+  { label: 'Dueño', path: 'temporaryRental.ownerPhone', get: (d) => d.temporaryRental?.ownerPhone, placeholder: 'Nombre y teléfono del dueño' },
+];
+
+function FactField({ fact, full, onSave }) {
+  const saved = cleanFact(full ? fact.get(full) : '');
+  const [val, setVal] = useState(saved);
+  const [state, setState] = useState(null);
+  useEffect(() => { setVal(saved); }, [saved]);
+
+  async function commit() {
+    const v = val.trim();
+    if (!full || v === saved) return;
+    setState('saving');
+    const ok = await onSave(fact.path, v);
+    setState(ok ? 'saved' : 'error');
+  }
+
+  return e(React.Fragment, null,
+    e('dt', null, fact.label),
+    e('dd', { className: 'mostrador-fact' },
+      e('input', {
+        className: 'mostrador-fact-input no-print', value: val, disabled: !full, placeholder: fact.placeholder,
+        onChange: (ev) => { setVal(ev.target.value); setState(null); },
+        onBlur: commit,
+        onKeyDown: (ev) => { if (ev.key === 'Enter') ev.currentTarget.blur(); if (ev.key === 'Escape') { setVal(saved); setState(null); } },
+      }),
+      state && e('span', { className: `mostrador-fact-state no-print ${state}` },
+        state === 'saving' ? 'Guardando…' : state === 'saved' ? '✓ En la ficha' : 'No se guardó'),
+      // En papel: el dato, o una raya para anotarlo a mano
+      e('span', { className: 'print-only mostrador-fact-print' }, val.trim() || '____________________'),
+    ),
+  );
 }
 
 // En la hoja del cliente el teléfono del asesor sale solo si es un número completo (con característica)
@@ -120,7 +158,7 @@ function clientPhone(phone) {
   return digits.length >= 10 ? String(phone).trim() : '';
 }
 
-function InternalBlock({ property, full, note, noteState, onNoteChange, onSaveNote }) {
+function InternalBlock({ property, full, note, noteState, onNoteChange, onSaveNote, onSaveFact }) {
   const facts = internalFacts(property, full);
   const current = note ?? '';
   const unchanged = current.trim() === String(full?.notes || '').trim();
@@ -130,7 +168,8 @@ function InternalBlock({ property, full, note, noteState, onNoteChange, onSaveNo
 
   return e('div', { className: 'mostrador-internal' },
     !full && e('div', { className: 'mostrador-internal-loading no-print' }, 'Cargando datos internos…'),
-    facts.length > 0 && e('dl', { className: 'mostrador-internal-facts' },
+    e('dl', { className: 'mostrador-internal-facts' },
+      EDITABLE_FACTS.map((f) => e(FactField, { key: f.path, fact: f, full, onSave: (path, value) => onSaveFact(property.id, path, value) })),
       facts.map(([k, v]) => e(React.Fragment, { key: k }, e('dt', null, k), e('dd', null, String(v)))),
     ),
     e('div', { className: 'mostrador-internal-label' }, 'Datos para mostrar'),
@@ -146,7 +185,7 @@ function InternalBlock({ property, full, note, noteState, onNoteChange, onSaveNo
         type: 'button', className: 'btn ghost xs', onClick: () => onSaveNote(property.id),
         disabled: !full || unchanged || noteState === 'saving',
       }, unchanged && noteState === 'saved' ? e(Icons.Check, { width: 12, height: 12 }) : null, buttonLabel),
-      e('span', { className: 'mostrador-internal-hint' }, 'Se guarda en «Notas del equipo» de la ficha y aparece la próxima vez.'),
+      e('span', { className: 'mostrador-internal-hint' }, 'Llave, alarma, dueño y estas notas se guardan en la ficha y la próxima vez aparecen solos.'),
     ),
     noteState === 'error' && e('div', { className: 'mostrador-internal-error no-print' }, 'No se pudo guardar. Probá de nuevo.'),
     e('div', { className: 'mostrador-print-lines short' },
@@ -156,7 +195,7 @@ function InternalBlock({ property, full, note, noteState, onNoteChange, onSaveNo
   );
 }
 
-function PrintRow({ property, qrSrc, onRemove, copy, full, note, noteState, onNoteChange, onSaveNote }) {
+function PrintRow({ property, qrSrc, onRemove, copy, full, note, noteState, onNoteChange, onSaveNote, onSaveFact }) {
   const src = photoSrc(property.photos?.[0]);
   const totalSurface = firstPositiveSurface(property.surface, property.total_surface);
   const coveredSurface = firstPositiveSurface(property.roofed_surface);
@@ -188,7 +227,7 @@ function PrintRow({ property, qrSrc, onRemove, copy, full, note, noteState, onNo
     e('div', { className: 'mostrador-print-info' },
       e('div', { className: 'mostrador-print-address' }, property.address || property.publication_title || 'Sin dirección'),
       copy === 'interna'
-        ? e(InternalBlock, { property, full, note, noteState, onNoteChange, onSaveNote })
+        ? e(InternalBlock, { property, full, note, noteState, onNoteChange, onSaveNote, onSaveFact })
         : e('div', { className: 'mostrador-print-lines' },
             e('div', { className: 'mostrador-print-line' }),
             e('div', { className: 'mostrador-print-line' }),
@@ -257,6 +296,18 @@ export default function Mostrador({ session }) {
     } catch (err) {
       console.error(err);
       setNoteStates((prev) => ({ ...prev, [id]: 'error' }));
+    }
+  }
+
+  // Llave / alarma / dueño cargados desde la copia interna: se guardan en la ficha de la propiedad
+  async function saveFact(id, path, value) {
+    try {
+      const updated = await updateProperty(id, { [path]: value });
+      setFullMap((prev) => ({ ...prev, [id]: { ...(prev[id] || {}), ...(updated && typeof updated === 'object' ? updated : {}) } }));
+      return true;
+    } catch (err) {
+      console.error(err);
+      return false;
     }
   }
 
@@ -389,7 +440,7 @@ export default function Mostrador({ session }) {
             selected.map((p) => e(PrintRow, {
               key: p.id, property: p, qrSrc: qrMap[p.id], onRemove: removeProperty, copy,
               full: fullMap[p.id], note: notes[p.id], noteState: noteStates[p.id],
-              onNoteChange: changeNote, onSaveNote: saveNote,
+              onNoteChange: changeNote, onSaveNote: saveNote, onSaveFact: saveFact,
             })),
           ),
 
