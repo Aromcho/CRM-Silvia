@@ -1,0 +1,176 @@
+/* Mapa de lotes: elegir lotes en el mapa e imprimir una hoja A4 apaisada (mismo estilo que Mostrador) */
+.mapalotes { display: flex; flex-direction: column; height: 100%; overflow-y: auto; }
+
+.ml-sticky { position: sticky; top: 0; z-index: 10; flex-shrink: 0; box-shadow: 0 2px 6px rgba(16, 40, 30, .05); }
+
+.ml-toolbar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+  padding: 18px 28px 14px; border-bottom: 1px solid var(--line-2); background: var(--surface);
+}
+.ml-toolbar-left { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; }
+.ml-toolbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ml-toolbar h1 { font-size: 18px; font-weight: 800; letter-spacing: -.4px; margin: 0; white-space: nowrap; }
+
+.ml-seg { display: inline-flex; padding: 3px; gap: 3px; border-radius: 11px; background: var(--surface-2); border: 1px solid var(--line); }
+.ml-seg button {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 8px;
+  font-size: 12px; font-weight: 700; color: var(--ink-2); cursor: pointer;
+}
+.ml-seg button.active { background: #fff; color: var(--green-700); box-shadow: 0 1px 3px rgba(16, 40, 30, .12); }
+.ml-seg button:disabled { opacity: .5; cursor: not-allowed; }
+
+.ml-filters { padding: 12px 28px; background: var(--surface-2); border-bottom: 1px solid var(--line-2); display: flex; flex-direction: column; gap: 8px; }
+.ml-filter-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ml-num { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--ink-2); }
+.ml-num input {
+  width: 96px; border: 1px solid var(--line); border-radius: 9px; padding: 7px 9px; font-size: 13px;
+  background: #fff; color: var(--ink); outline: none;
+}
+.ml-num input:focus { border-color: var(--green-500); box-shadow: 0 0 0 3px var(--mint-100); }
+.ml-search { flex: 1 1 200px; }
+.ml-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--ink-2); cursor: pointer; }
+.ml-check input { accent-color: var(--green-700); width: 15px; height: 15px; }
+
+/* Lista + mapa */
+.ml-body { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); gap: 0; flex: 1; min-height: 560px; }
+.ml-list { border-right: 1px solid var(--line-2); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
+.ml-list-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px;
+  border-bottom: 1px solid var(--line-2); font-size: 12px; font-weight: 700; color: var(--ink-3);
+}
+.ml-rows { overflow-y: auto; flex: 1; padding: 6px; max-height: calc(100vh - 220px); }
+.ml-empty { padding: 30px 16px; text-align: center; color: var(--ink-3); font-size: 13px; font-weight: 600; }
+.ml-row {
+  display: grid; grid-template-columns: 16px 24px minmax(0, 1fr); align-items: start; gap: 8px;
+  padding: 9px 10px; border-radius: 10px; cursor: pointer; border: 1px solid transparent;
+}
+.ml-row:hover { background: var(--mint-50); }
+.ml-row.is-on { background: var(--mint-100); border-color: var(--mint-200); }
+.ml-row input { margin-top: 3px; accent-color: var(--green-700); }
+.ml-row-num {
+  width: 22px; height: 22px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 800; color: #fff; background: transparent;
+}
+.ml-row.is-on .ml-row-num { background: var(--green-700); }
+.ml-row-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ml-row-title { font-size: 13px; font-weight: 800; color: var(--ink); display: flex; gap: 6px; align-items: center; }
+.ml-row-title em { font-style: normal; font-size: 10.5px; font-weight: 800; color: #b45309; background: #fef3c7; padding: 1px 6px; border-radius: 999px; }
+.ml-row-meta { font-size: 11.5px; color: var(--ink-3); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ml-row-facts { font-size: 12px; color: var(--ink-2); font-weight: 600; }
+
+.ml-map-wrap { position: relative; min-height: 560px; background: #eef2ef; }
+.ml-map { position: absolute; inset: 0; }
+.ml-map-msg {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px;
+  text-align: center; color: var(--ink-2); font-weight: 700; font-size: 13px; pointer-events: none;
+}
+.ml-map-tools {
+  position: absolute; left: 12px; top: 12px; z-index: 3; display: flex; align-items: center; gap: 10px;
+  padding: 7px 10px; border-radius: 11px; background: rgba(255, 255, 255, .96); box-shadow: 0 4px 14px rgba(16, 40, 30, .15);
+}
+
+/* Puntos del mapa en pantalla */
+.ml-pin {
+  width: 12px; height: 12px; border-radius: 50%; border: 2px solid #fff; background: #7d8a83;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .35); cursor: pointer; padding: 0;
+}
+.ml-pin:hover { transform: scale(1.3); z-index: 2; }
+.ml-pin.is-reserved { background: #d99a2b; }
+.ml-pin.is-on {
+  width: 26px; height: 26px; background: var(--green-700); color: #fff; font-size: 12px; font-weight: 800;
+  display: flex; align-items: center; justify-content: center; z-index: 3;
+}
+.ml-pin.is-on:hover { transform: none; }
+.ml-pin-card {
+  position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%);
+  display: flex; flex-direction: column; gap: 1px; padding: 5px 9px; border-radius: 9px; white-space: nowrap;
+  background: #fff; border: 1.5px solid var(--green-700); color: var(--ink); text-align: left;
+  font-size: 11px; font-weight: 700; box-shadow: 0 3px 10px rgba(16, 40, 30, .2); pointer-events: none;
+}
+.ml-pin-card b { font-size: 11.5px; font-weight: 800; color: var(--green-800); }
+.ml-pin-card::after {
+  content: ''; position: absolute; left: 50%; bottom: -6px; width: 9px; height: 9px; background: #fff;
+  border-right: 1.5px solid var(--green-700); border-bottom: 1.5px solid var(--green-700);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.mapalotes .maplibregl-ctrl-group { border-radius: 10px; box-shadow: 0 4px 14px rgba(16, 40, 30, .15); }
+
+/* Vista de impresión: en pantalla es la vista previa de la hoja */
+.ml-print-options { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px 28px; background: var(--surface-2); border-bottom: 1px solid var(--line-2); }
+.ml-client {
+  flex: 1 1 260px; max-width: 420px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px;
+  font-size: 13px; background: #fff; color: var(--ink); outline: none;
+}
+.ml-client:focus { border-color: var(--green-500); box-shadow: 0 0 0 3px var(--mint-100); }
+
+.ml-sheet {
+  width: 1032px; margin: 22px 28px 40px; background: #fff; color: #16241d;
+  box-shadow: 0 10px 40px rgba(16, 40, 30, .12); padding: 0 0 14px;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  page: mapalotes;
+}
+.ml-sheet-top { height: 6px; background: linear-gradient(90deg, #11603f, #1f9d6c 60%, #4fb78a); }
+.ml-sheet-head { display: flex; align-items: center; gap: 18px; padding: 12px 16px 10px; }
+.ml-sheet-logo { height: 44px; width: auto; }
+.ml-sheet-title { font-size: 19px; font-weight: 800; letter-spacing: -.3px; }
+.ml-sheet-meta { font-size: 11.5px; font-weight: 600; color: #5a6b62; margin-top: 2px; }
+
+.ml-sheet-map { position: relative; overflow: hidden; background: #f3f5f4; border-top: 1px solid #e6ece8; border-bottom: 1px solid #e6ece8; }
+.ml-sheet-img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.ml-sheet-guides { position: absolute; inset: 0; pointer-events: none; }
+.ml-sheet-guides line { stroke: #11603f; stroke-width: 1.4; }
+.ml-sheet-pin {
+  position: absolute; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%;
+  background: #15784f; color: #fff; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .35);
+  display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 800;
+}
+.ml-sheet-pin.is-reserved { background: #b7791f; }
+.ml-sheet-card {
+  position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 1px;
+  padding: 3px 8px; border-radius: 8px; background: #fff; border: 1.5px solid #15784f;
+  box-shadow: 0 2px 6px rgba(16, 40, 30, .18); font-size: 11px; font-weight: 700; color: #16241d;
+  white-space: nowrap; overflow: hidden;
+}
+.ml-sheet-card b { font-size: 11.5px; font-weight: 800; color: #11603f; overflow: hidden; text-overflow: ellipsis; }
+.ml-sheet-card span { overflow: hidden; text-overflow: ellipsis; }
+.ml-sheet-attrib {
+  position: absolute; right: 6px; bottom: 4px; font-size: 9px; color: #5a6b62; background: rgba(255, 255, 255, .8);
+  padding: 1px 5px; border-radius: 4px;
+}
+
+.ml-sheet-table { width: calc(100% - 32px); margin: 12px 16px 0; border-collapse: collapse; font-size: 11.5px; }
+.ml-sheet-table th {
+  text-align: left; font-size: 10.5px; font-weight: 800; color: #5a6b62; text-transform: none;
+  padding: 5px 8px; border-bottom: 1.5px solid #15784f;
+}
+.ml-sheet-table td { padding: 5px 8px; border-bottom: 1px solid #eef2f0; font-weight: 600; }
+.ml-sheet-table tr { break-inside: avoid; page-break-inside: avoid; }
+.ml-td-num { font-weight: 800; color: #15784f; width: 28px; }
+.ml-td-price { font-weight: 800; white-space: nowrap; }
+
+.ml-sheet-foot {
+  display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin: 12px 16px 0; padding-top: 8px;
+  border-top: 1px solid #e6ece8; font-size: 11px; font-weight: 700; color: #5a6b62;
+}
+.ml-sheet-foot span { display: inline-flex; align-items: center; gap: 5px; }
+.ml-sheet-note { margin-left: auto; font-weight: 600; }
+
+@media (max-width: 900px) {
+  .ml-body { grid-template-columns: minmax(0, 1fr); }
+  .ml-list { border-right: 0; border-bottom: 1px solid var(--line-2); }
+  .ml-rows { max-height: 260px; }
+  .ml-map-wrap { min-height: 440px; }
+  .ml-toolbar, .ml-filters, .ml-print-options { padding-left: 16px; padding-right: 16px; }
+  .ml-sheet { margin: 16px; }
+  .mapalotes { overflow-x: auto; }
+}
+
+/* Impresión: solo la hoja, A4 apaisada (página con nombre propio para no chocar con la vertical
+   del Mostrador) */
+@page mapalotes { size: A4 landscape; margin: 12mm; }
+@media print {
+  .mapalotes .no-print, .sidebar { display: none !important; }
+  .crm-root, .crm-main, .crm-section, .mapalotes { height: auto !important; overflow: visible !important; margin-left: 0 !important; display: block !important; }
+  .ml-sheet { margin: 0; box-shadow: none; padding-bottom: 0; }
+}

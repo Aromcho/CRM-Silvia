@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import {
   getProperties, getPropertyById, createProperty, updateProperty, updatePropertyStatus, updatePropertyDifusion,
-  getPropertyStats, getPropertyLocations, importRentals, duplicateProperty, getPropertyTabCounts,
+  getPropertyStats, getPropertyLocations, getMapLots, importRentals, duplicateProperty, getPropertyTabCounts,
 } from '../../controllers/property.controller.js';
 import { uploadPhotos, addPhotos, deletePhoto, reorderPhotos, updatePhotoDescription } from '../../controllers/propertyPhoto.controller.js';
 import { addVideoLink, uploadVideoFile, addVideoFile, deleteVideo } from '../../controllers/propertyVideo.controller.js';
@@ -16,6 +16,7 @@ router.get('/', isAuth, getProperties);
 router.get('/stats', isAuth, getPropertyStats);
 router.get('/tab-counts', isAuth, getPropertyTabCounts);
 router.get('/locations', isAuth, getPropertyLocations);
+router.get('/mapa-lotes', isAuth, getMapLots);
 router.get('/:id', isAuth, getPropertyById);
 router.post('/', isAuth, createProperty);
 router.post('/:id/duplicate', isAuth, duplicateProperty);

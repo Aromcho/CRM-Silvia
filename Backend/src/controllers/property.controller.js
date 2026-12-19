@@ -619,6 +619,75 @@ export async function getPropertyStats(req, res, next) {
   }
 }
 
+// Mapa de lotes (sección del CRM): propiedades disponibles o reservadas con ubicación, con lo justo
+// para elegirlas en el mapa e imprimir la hoja (ref, superficie, medidas, precio, distancia al mar).
+const MAP_LOT_STATUSES = ['disponible', 'reservada'];
+
+function firstPositive(...values) {
+  for (const value of values) {
+    const n = parseFloat(String(value ?? '').replace(',', '.'));
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+
+// «500m», «500 mts», «1.000 m» -> 500 / 1000. Texto libre sin metros («5 cuadras») -> null.
+function seaMeters(raw) {
+  const text = String(raw ?? '').trim().toLowerCase();
+  const match = text.match(/^(\d{1,3}(?:\.\d{3})+|\d+(?:[.,]\d+)?)\s*(m|mts?|metros?)?\.?$/);
+  if (!match) return null;
+  const n = Number(match[1].includes('.') && /\.\d{3}$/.test(match[1]) ? match[1].replace(/\./g, '') : match[1].replace(',', '.'));
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+}
+
+export async function getMapLots(req, res, next) {
+  try {
+    const docs = await Property.find(
+      { status: { $in: MAP_LOT_STATUSES }, geo_lat: { $nin: [null, 0] }, geo_long: { $nin: [null, 0] } },
+      {
+        id: 1, reference_code: 1, publication_title: 1, address: 1, real_address: 1, type: 1, location: 1,
+        geo_lat: 1, geo_long: 1, total_surface: 1, surface: 1, front_measure: 1, depth_measure: 1,
+        operations: 1, status: 1, distanciaMar: 1, photos: 1,
+      },
+    ).lean();
+
+    const lots = docs
+      .filter((p) => Number.isFinite(Number(p.geo_lat)) && Number.isFinite(Number(p.geo_long)))
+      .map((p) => {
+        const ops = Array.isArray(p.operations) ? p.operations : [];
+        const sale = ops.find((op) => /venta/i.test(op?.operation_type || '')) || ops[0] || null;
+        const price = sale?.prices?.find((pr) => Number(pr?.price) > 0) || null;
+        const photos = (Array.isArray(p.photos) ? p.photos : []).filter((ph) => ph && !ph.is_blueprint);
+        const cover = photos.find((ph) => ph.is_front_cover) || photos[0] || null;
+        return {
+          id: p.id,
+          ref: p.reference_code || String(p.id),
+          title: p.publication_title || '',
+          address: p.real_address || p.address || '',
+          type: p.type?.name || '',
+          place: p.location?.name || '',
+          lat: Number(p.geo_lat),
+          lng: Number(p.geo_long),
+          surface: firstPositive(p.total_surface, p.surface),
+          front: firstPositive(p.front_measure),
+          depth: firstPositive(p.depth_measure),
+          operation: sale?.operation_type || '',
+          price: price ? Number(price.price) : null,
+          currency: price ? (price.currency || 'USD') : null,
+          showPrice: typeof sale?.show_price === 'boolean' ? sale.show_price : null,
+          status: p.status,
+          sea: p.distanciaMar || '',
+          seaMeters: seaMeters(p.distanciaMar),
+          photo: cover ? (cover.local_image || cover.image_url || '') : '',
+        };
+      });
+
+    res.json(lots);
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function getPropertyLocations(req, res, next) {
   try {
     const props = await Property.find({ geo_lat: { $ne: null }, geo_long: { $ne: null } }, { id: 1, address: 1, geo_lat: 1, geo_long: 1, publication_title: 1, type: 1, photos: 1 }).lean();

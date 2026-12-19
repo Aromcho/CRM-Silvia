@@ -7,6 +7,7 @@ import AlquileresTemporarios from '../AlquileresTemporarios/AlquileresTemporario
 import Consultas from '../Leads/Consultas';
 import Archivos from '../Archivos/Archivos';
 import Mostrador from '../Mostrador/Mostrador';
+import MapaLotes from '../MapaLotes/MapaLotes';
 import Reportes from '../Reportes/Reportes';
 import Difusion from '../Difusion/Difusion';
 import Users from '../Users/Users';
@@ -47,6 +48,7 @@ export default function CRM({ session, onLogout, initialTab, initialPerson }) {
     leads: e(Consultas, { session, initialPerson: personKey, key: personKey || 'inbox' }),
     archivos: e(Archivos, { session }),
     mostrador: e(Mostrador, { session }),
+    mapalotes: e(MapaLotes, { session }),
     reportes: e(Reportes, { session }),
     difusion: e(Difusion, { session }),
     usuarios: e(Users, { session }),
