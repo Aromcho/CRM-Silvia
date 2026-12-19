@@ -1,10 +1,28 @@
 .mostrador { display: flex; flex-direction: column; height: 100%; overflow-y: auto; }
 
+/* Barra fija: toolbar + selector de hoja + aviso después de imprimir (siempre a la vista al bajar) */
+.mostrador-sticky { position: sticky; top: 0; z-index: 10; flex-shrink: 0; box-shadow: 0 2px 6px rgba(16, 40, 30, .05); }
+
 /* Toolbar */
 .mostrador-toolbar {
   display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
   padding: 18px 28px 14px; border-bottom: 1px solid var(--line-2);
-  background: var(--surface); position: sticky; top: 0; z-index: 10; flex-shrink: 0;
+  background: var(--surface);
+}
+.mostrador-toolbar-print { flex: 1 1 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.mostrador-toolbar-print .mostrador-copy-toggle { margin-right: auto; }
+
+/* Después de imprimir una hoja: la lista sigue y se ofrece la otra con un toque */
+.mostrador-afterprint {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 8px 28px;
+  background: var(--mint-50); border-bottom: 1px solid var(--mint-200);
+  font-size: 12.5px; font-weight: 700; color: var(--green-800);
+}
+.mostrador-afterprint > svg { color: var(--green-700); flex-shrink: 0; }
+.mostrador-afterprint > span { flex: 1 1 220px; }
+.mostrador-afterprint-close {
+  width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--mint-200); background: var(--surface);
+  color: var(--ink-3); display: flex; align-items: center; justify-content: center; cursor: pointer;
 }
 .mostrador-toolbar-left { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; }
 .mostrador-toolbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -186,11 +204,18 @@
 .mostrador-print-footer { flex-wrap: wrap; }
 .mostrador-print-footer-item { white-space: nowrap; }
 
+/* La otra hoja, sumada solo para «Imprimir las dos»: no se ve en pantalla */
+.mostrador-print-area.print-extra { display: none; }
+
 @media screen and (max-width: 1199px) {
-  .mostrador-toolbar, .mostrador-search-panel, .mostrador-print-area { padding-left: 20px; padding-right: 20px; }
+  .mostrador-toolbar, .mostrador-search-panel, .mostrador-print-area, .mostrador-afterprint { padding-left: 20px; padding-right: 20px; }
 }
 @media screen and (max-width: 768px) {
   .mostrador-toolbar { padding: 12px 16px; }
+  .mostrador-afterprint { padding: 8px 16px; }
+  .mostrador-toolbar-print .mostrador-copy-toggle { flex: 1 1 100%; margin-right: 0; }
+  .mostrador-toolbar-print .mostrador-copy-toggle button { flex: 1; }
+  .mostrador-toolbar-print .btn { flex: 1 1 0; justify-content: center; }
   .mostrador-toolbar-left { flex: 1 1 100%; }
   .mostrador-toolbar h1 { white-space: normal; font-size: 17px; }
   .mostrador-toolbar-right { flex: 1 1 100%; }
@@ -213,6 +238,8 @@
   .sidebar { display: none !important; }
   .crm-root, .crm-main, .crm-section, .mostrador { height: auto !important; overflow: visible !important; margin-left: 0 !important; }
   .mostrador-print-area { padding: 0; max-width: none; }
+  .mostrador-print-area.print-extra { display: block !important; }
+  .mostrador-print-area.print-break { break-before: page; page-break-before: always; }
   .mostrador-print-header { display: flex !important; }
   .mostrador-print-row { break-inside: avoid; page-break-inside: avoid; }
   .mostrador .print-only { display: block !important; }

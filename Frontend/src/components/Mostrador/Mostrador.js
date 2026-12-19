@@ -62,6 +62,47 @@ function todayLabel() {
   return new Date().toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
+// La lista armada queda guardada en este navegador durante el día: si se imprime, se recarga la
+// página, se va a otra sección o se vuelve atrás, al entrar de nuevo al Mostrador sigue todo como
+// estaba (pedido de Ceci, 19/12: imprimió la copia interna y tuvo que armar todo otra vez).
+// Al día siguiente, o si entra otro usuario, arranca vacía para no mezclar clientes.
+const STORAGE_KEY = 'crm-mostrador-v1';
+
+function dayKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+function readSaved(userId) {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!data || data.day !== dayKey()) return null;
+    if (data.user && userId && String(data.user) !== String(userId)) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+function writeSaved(data) {
+  try {
+    if (!data) window.localStorage.removeItem(STORAGE_KEY);
+    else window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch { /* navegador sin almacenamiento: la lista sigue funcionando, solo no se recupera */ }
+}
+
+// Lo que hace falta para dibujar la fila (la ficha completa se vuelve a pedir al recuperar)
+function slimProperty(p) {
+  return {
+    id: p.id, address: p.address, publication_title: p.publication_title,
+    photos: p.photos?.length ? [p.photos[0]] : [], operations: p.operations,
+    suite_amount: p.suite_amount, bathroom_amount: p.bathroom_amount,
+    surface: p.surface, total_surface: p.total_surface, roofed_surface: p.roofed_surface,
+  };
+}
+
 function ResultRow({ property, onAdd, added }) {
   const src = photoSrc(property.photos?.[0]);
   const totalSurface = firstPositiveSurface(property.surface, property.total_surface);
@@ -260,10 +301,69 @@ export default function Mostrador({ session }) {
   const [fullMap, setFullMap] = useState({});
   const [notes, setNotes] = useState({});
   const [noteStates, setNoteStates] = useState({});
+  // Impresión: qué se mandó a imprimir (una hoja o las dos) y aviso después de imprimir una sola
+  const [printJob, setPrintJob] = useState(null);
+  const printJobRef = useRef(null);
+  const [afterPrint, setAfterPrint] = useState(null);
+  const [restored, setRestored] = useState(false);
+  const [clearArmed, setClearArmed] = useState(false);
   const searchRef = useRef(null);
 
   useEffect(() => { getAgents().then((a) => setAgents(a || [])).catch(() => {}); }, []);
   useEffect(() => { if (!agentId && session?.id) setAgentId(session.id); }, [session?.id]);
+
+  // Recuperar la lista del día (después de imprimir, recargar o cambiar de sección)
+  useEffect(() => {
+    const saved = readSaved(session?.id);
+    if (saved) {
+      if (SUCURSALES.includes(saved.sucursal)) setSucursal(saved.sucursal);
+      if (typeof saved.agentId === 'string') setAgentId(saved.agentId);
+      if (typeof saved.cliente === 'string') setCliente(saved.cliente);
+      if (COPIES.some((c) => c.key === saved.copy)) setCopy(saved.copy);
+      if (saved.notes && typeof saved.notes === 'object') setNotes(saved.notes);
+      const list = Array.isArray(saved.selected) ? saved.selected.filter((p) => p && p.id != null) : [];
+      setSelected(list);
+      list.forEach((p) => { loadFull(p.id); makeQr(p.id); });
+    }
+    setRestored(true);
+  }, []);
+
+  useEffect(() => {
+    if (!restored) return;
+    if (!selected.length && !cliente.trim()) { writeSaved(null); return; }
+    const ids = new Set(selected.map((p) => String(p.id)));
+    const keptNotes = Object.fromEntries(Object.entries(notes).filter(([id]) => ids.has(String(id))));
+    writeSaved({
+      day: dayKey(), user: session?.id || null, sucursal, agentId, cliente, copy,
+      selected: selected.map(slimProperty), notes: keptNotes,
+    });
+  }, [restored, selected, cliente, sucursal, agentId, copy, notes]);
+
+  // Al cerrar el diálogo de impresión la pantalla queda igual que antes y, si se imprimió una sola
+  // hoja, se ofrece imprimir la otra con un toque
+  useEffect(() => {
+    const onAfterPrint = () => {
+      const job = printJobRef.current;
+      printJobRef.current = null;
+      setPrintJob(null);
+      if (job && !job.both) setAfterPrint(job.copy);
+    };
+    window.addEventListener('afterprint', onAfterPrint);
+    return () => window.removeEventListener('afterprint', onAfterPrint);
+  }, []);
+
+  useEffect(() => {
+    if (!printJob) return undefined;
+    // Se espera un momento a que se dibuje la hoja elegida (o las dos) antes de abrir el diálogo
+    const t = setTimeout(() => window.print(), 80);
+    return () => clearTimeout(t);
+  }, [printJob]);
+
+  useEffect(() => {
+    if (!clearArmed) return undefined;
+    const t = setTimeout(() => setClearArmed(false), 4000);
+    return () => clearTimeout(t);
+  }, [clearArmed]);
 
   const agent = agents.find((a) => String(a._id) === String(agentId)) || null;
   const agentName = agent?.name || (String(agentId) === String(session?.id) ? session?.name : '') || '';
@@ -311,8 +411,34 @@ export default function Mostrador({ session }) {
     }
   }
 
-  function printCopy() {
-    window.print();
+  // Imprime la hoja que se ve, otra hoja (cambia a esa) o las dos juntas (cada una en su página).
+  // La pantalla no cambia de lugar: al cerrar el diálogo se sigue en la misma hoja, con la lista armada.
+  function requestPrint({ both = false, which = copy } = {}) {
+    setAfterPrint(null);
+    const job = { both, copy: which, n: Date.now() };
+    printJobRef.current = job;
+    // La hoja que ya está en pantalla se imprime en el mismo toque; para otra hoja o las dos,
+    // primero se dibujan y después se abre el diálogo (efecto de printJob)
+    if (!both && which === copy && !printJob) { window.print(); return; }
+    if (which !== copy) setCopy(which);
+    setPrintJob(job);
+  }
+
+  // «Nueva lista»: dos toques (el primero pide confirmar) para no borrar por error lo armado
+  function clearList() {
+    if (!clearArmed) { setClearArmed(true); return; }
+    setClearArmed(false);
+    setSelected([]);
+    setCliente('');
+    // Se vuelven a pedir las fichas al agregar: datos frescos para el próximo cliente
+    setFullMap({});
+    setNotes({});
+    setNoteStates({});
+    setResults([]);
+    setSearch('');
+    setCopy('cliente');
+    setAfterPrint(null);
+    searchRef.current?.focus();
   }
 
   const runSearch = useCallback(async () => {
@@ -332,56 +458,135 @@ export default function Mostrador({ session }) {
     if (ev.key === 'Enter') runSearch();
   }
 
-  async function addProperty(property) {
-    setSelected((prev) => (prev.some((p) => p.id === property.id) ? prev : [...prev, property]));
-    if (!fullMap[property.id]) loadFull(property.id);
-    if (qrMap[property.id]) return;
+  async function makeQr(id) {
     try {
-      const dataUrl = await QRCode.toDataURL(`${WEBSITE_URL}/propiedad/${property.id}`, {
+      const dataUrl = await QRCode.toDataURL(`${WEBSITE_URL}/propiedad/${id}`, {
         margin: 1, width: 160, color: { dark: '#16241d', light: '#ffffff' },
       });
-      setQrMap((prev) => ({ ...prev, [property.id]: dataUrl }));
+      setQrMap((prev) => ({ ...prev, [id]: dataUrl }));
     } catch (err) {
       console.error(err);
     }
+  }
+
+  function addProperty(property) {
+    setSelected((prev) => (prev.some((p) => p.id === property.id) ? prev : [...prev, slimProperty(property)]));
+    setAfterPrint(null);
+    if (!fullMap[property.id]) loadFull(property.id);
+    if (!qrMap[property.id]) makeQr(property.id);
   }
 
   function removeProperty(id) {
     setSelected((prev) => prev.filter((p) => p.id !== id));
   }
 
+  const printBoth = !!printJob?.both;
+
+  // Una hoja (la del cliente o la copia interna). `extra`: la que no se ve en pantalla y se suma
+  // solo al imprimir las dos; `breakBefore`: arranca en una página nueva.
+  function renderSheet(sheet, extra, breakBefore) {
+    const internal = sheet === 'interna';
+    return e('div', {
+      key: `sheet-${sheet}`,
+      className: `mostrador-print-area${internal ? ' is-internal' : ''}${extra ? ' print-extra' : ''}${breakBefore ? ' print-break' : ''}`,
+    },
+      e('div', { className: 'mostrador-print-topbar' }),
+      e('div', { className: 'mostrador-print-header' },
+        e('img', { className: 'mostrador-print-logo', src: '/logo.webp', alt: 'Silvia Fernández Propiedades' }),
+        e('div', { className: 'mostrador-print-header-text' },
+          e('div', { className: 'mostrador-print-title' },
+            internal ? 'Copia interna · no entregar al cliente' : 'Propiedades seleccionadas'),
+          e('div', { className: 'mostrador-print-meta' }, `Sucursal: ${sucursal}   ·   ${todayLabel()}`),
+          (agentName || (internal && cliente.trim())) && e('div', { className: 'mostrador-print-agent' },
+            agentName && e('span', null,
+              e(Icons.User, { width: 12, height: 12 }),
+              internal ? `Atendió: ${agentName}` : `Te atendió: ${agentName}`,
+              agentPhone && !internal ? ` · ${agentPhone}` : '',
+            ),
+            internal && cliente.trim() && e('span', null, `Cliente: ${cliente.trim()}`),
+          ),
+        ),
+      ),
+
+      selected.length === 0
+        ? e('div', { className: 'mostrador-empty no-print' },
+            e(Icons.Building, { width: 40, height: 40 }),
+            e('p', null, 'Buscá y agregá propiedades para armar la lista para imprimir'),
+          )
+        : e('div', { className: 'mostrador-print-list' },
+            selected.map((p) => e(PrintRow, {
+              key: p.id, property: p, qrSrc: qrMap[p.id], onRemove: removeProperty, copy: sheet,
+              full: fullMap[p.id], note: notes[p.id], noteState: noteStates[p.id],
+              onNoteChange: changeNote, onSaveNote: saveNote, onSaveFact: saveFact,
+            })),
+          ),
+
+      e('div', { className: 'mostrador-print-footer' },
+        e('span', { className: 'mostrador-print-footer-item' }, e(Icons.Phone, { width: 13, height: 13 }), PHONE_DISPLAY),
+        e('span', { className: 'mostrador-print-footer-sep' }, '·'),
+        e('span', { className: 'mostrador-print-footer-item' }, e(Icons.Globe, { width: 13, height: 13 }), WEBSITE_DISPLAY),
+      ),
+    );
+  }
+
   return e('div', { className: 'mostrador' },
 
-    e('div', { className: 'mostrador-toolbar no-print' },
-      e('div', { className: 'mostrador-toolbar-left' },
-        e('h1', null, 'Mostrador de propiedades'),
-        e('span', { className: 'prop-count-pill' }, `${selected.length} seleccionadas`),
-      ),
-      e('div', { className: 'mostrador-toolbar-right' },
-        e('select', {
-          className: 'filter-select', value: sucursal, onChange: (ev) => setSucursal(ev.target.value),
-          title: 'Sucursal (aparece en el encabezado de la hoja impresa)',
-        }, SUCURSALES.map((s) => e('option', { key: s, value: s }, s))),
-        e('select', {
-          className: 'filter-select', value: agentId, onChange: (ev) => setAgentId(ev.target.value),
-          title: 'Quién atendió (sale en las dos hojas)',
-        },
-          e('option', { value: '' }, 'Atendió: sin elegir'),
-          agents.map((a) => e('option', { key: a._id, value: a._id }, `Atendió: ${a.name}`)),
+    // Barra fija arriba: aunque se baje hasta la última casa, el cambio de hoja y los botones de
+    // imprimir siempre están a la vista (antes el selector de hoja quedaba fuera de pantalla)
+    e('div', { className: 'mostrador-sticky no-print' },
+      e('div', { className: 'mostrador-toolbar' },
+        e('div', { className: 'mostrador-toolbar-left' },
+          e('h1', null, 'Mostrador de propiedades'),
+          e('span', { className: 'prop-count-pill' }, `${selected.length} seleccionadas`),
+          (selected.length > 0 || cliente.trim()) && e('button', {
+            type: 'button', className: `btn ${clearArmed ? 'danger' : 'ghost'} xs`, onClick: clearList,
+            title: 'Vaciar la lista para atender a otro cliente',
+          }, clearArmed ? '¿Vaciar? Tocá de nuevo' : 'Nueva lista'),
         ),
-        e('button', {
-          className: 'btn primary sm', onClick: printCopy, disabled: selected.length === 0,
-        }, e(Icons.Printer, { width: 13, height: 13 }), copy === 'interna' ? 'Imprimir copia interna' : 'Imprimir hoja del cliente'),
+        e('div', { className: 'mostrador-toolbar-right' },
+          e('select', {
+            className: 'filter-select', value: sucursal, onChange: (ev) => setSucursal(ev.target.value),
+            title: 'Sucursal (aparece en el encabezado de la hoja impresa)',
+          }, SUCURSALES.map((s) => e('option', { key: s, value: s }, s))),
+          e('select', {
+            className: 'filter-select', value: agentId, onChange: (ev) => setAgentId(ev.target.value),
+            title: 'Quién atendió (sale en las dos hojas)',
+          },
+            e('option', { value: '' }, 'Atendió: sin elegir'),
+            agents.map((a) => e('option', { key: a._id, value: a._id }, `Atendió: ${a.name}`)),
+          ),
+        ),
+        e('div', { className: 'mostrador-toolbar-print' },
+          e('div', { className: 'mostrador-copy-toggle', role: 'tablist', 'aria-label': 'Qué hoja ver e imprimir' },
+            COPIES.map((c) => e('button', {
+              key: c.key, type: 'button', role: 'tab', 'aria-selected': copy === c.key,
+              className: copy === c.key ? 'active' : '', onClick: () => { setCopy(c.key); setAfterPrint(null); },
+            }, c.label)),
+          ),
+          e('button', {
+            className: 'btn primary sm', onClick: () => requestPrint(), disabled: selected.length === 0,
+          }, e(Icons.Printer, { width: 13, height: 13 }), copy === 'interna' ? 'Imprimir copia interna' : 'Imprimir hoja del cliente'),
+          e('button', {
+            className: 'btn ghost sm', onClick: () => requestPrint({ both: true }), disabled: selected.length === 0,
+            title: 'La hoja del cliente y la copia interna juntas, cada una en su hoja',
+          }, e(Icons.Printer, { width: 13, height: 13 }), 'Imprimir las dos'),
+        ),
       ),
+      afterPrint && selected.length > 0 && (() => {
+        const other = afterPrint === 'interna' ? 'cliente' : 'interna';
+        return e('div', { className: 'mostrador-afterprint', role: 'status' },
+          e(Icons.Check, { width: 14, height: 14 }),
+          e('span', null, `Listo, se mandó a imprimir la ${afterPrint === 'interna' ? 'copia interna' : 'hoja del cliente'}. La lista sigue armada.`),
+          e('button', { type: 'button', className: 'btn primary xs', onClick: () => requestPrint({ which: other }) },
+            e(Icons.Printer, { width: 12, height: 12 }), other === 'interna' ? 'Imprimir también la copia interna' : 'Imprimir también la hoja del cliente'),
+          e('button', {
+            type: 'button', className: 'mostrador-afterprint-close', onClick: () => setAfterPrint(null), 'aria-label': 'Cerrar aviso',
+          }, e(Icons.Close, { width: 12, height: 12 })),
+        );
+      })(),
     ),
 
     e('div', { className: 'mostrador-copy-bar no-print' },
-      e('div', { className: 'mostrador-copy-toggle', role: 'tablist', 'aria-label': 'Qué hoja ver e imprimir' },
-        COPIES.map((c) => e('button', {
-          key: c.key, type: 'button', role: 'tab', 'aria-selected': copy === c.key,
-          className: copy === c.key ? 'active' : '', onClick: () => setCopy(c.key),
-        }, c.label)),
-      ),
       e('input', {
         className: 'mostrador-client-input', value: cliente, onChange: (ev) => setCliente(ev.target.value),
         placeholder: 'Cliente (opcional, sale en la copia interna)', 'aria-label': 'Nombre del cliente',
@@ -412,43 +617,8 @@ export default function Mostrador({ session }) {
       ),
     ),
 
-    e('div', { className: `mostrador-print-area${copy === 'interna' ? ' is-internal' : ''}` },
-      e('div', { className: 'mostrador-print-topbar' }),
-      e('div', { className: 'mostrador-print-header' },
-        e('img', { className: 'mostrador-print-logo', src: '/logo.webp', alt: 'Silvia Fernández Propiedades' }),
-        e('div', { className: 'mostrador-print-header-text' },
-          e('div', { className: 'mostrador-print-title' },
-            copy === 'interna' ? 'Copia interna · no entregar al cliente' : 'Propiedades seleccionadas'),
-          e('div', { className: 'mostrador-print-meta' }, `Sucursal: ${sucursal}   ·   ${todayLabel()}`),
-          (agentName || (copy === 'interna' && cliente.trim())) && e('div', { className: 'mostrador-print-agent' },
-            agentName && e('span', null,
-              e(Icons.User, { width: 12, height: 12 }),
-              copy === 'interna' ? `Atendió: ${agentName}` : `Te atendió: ${agentName}`,
-              agentPhone && copy !== 'interna' ? ` · ${agentPhone}` : '',
-            ),
-            copy === 'interna' && cliente.trim() && e('span', null, `Cliente: ${cliente.trim()}`),
-          ),
-        ),
-      ),
-
-      selected.length === 0
-        ? e('div', { className: 'mostrador-empty no-print' },
-            e(Icons.Building, { width: 40, height: 40 }),
-            e('p', null, 'Buscá y agregá propiedades para armar la lista para imprimir'),
-          )
-        : e('div', { className: 'mostrador-print-list' },
-            selected.map((p) => e(PrintRow, {
-              key: p.id, property: p, qrSrc: qrMap[p.id], onRemove: removeProperty, copy,
-              full: fullMap[p.id], note: notes[p.id], noteState: noteStates[p.id],
-              onNoteChange: changeNote, onSaveNote: saveNote, onSaveFact: saveFact,
-            })),
-          ),
-
-      e('div', { className: 'mostrador-print-footer' },
-        e('span', { className: 'mostrador-print-footer-item' }, e(Icons.Phone, { width: 13, height: 13 }), PHONE_DISPLAY),
-        e('span', { className: 'mostrador-print-footer-sep' }, '·'),
-        e('span', { className: 'mostrador-print-footer-item' }, e(Icons.Globe, { width: 13, height: 13 }), WEBSITE_DISPLAY),
-      ),
-    ),
+    // En pantalla se ve la hoja elegida; con «Imprimir las dos» se suma la otra solo para el papel
+    // (primero la del cliente y después la interna, cada una arrancando en su página)
+    COPIES.filter((c) => c.key === copy || printBoth).map((c, i) => renderSheet(c.key, c.key !== copy, i > 0)),
   );
 }
