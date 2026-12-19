@@ -22,6 +22,7 @@ const NAV_ITEMS = [
   { key: 'mailmarketing', group: 'Publicación', label: 'Mail Marketing', short: 'Mailing', icon: Icons.Send, superAdminOnly: true },
   { key: 'reportes', group: 'Equipo', label: 'Reportes', short: 'Reportes', icon: Icons.BarChart },
   { key: 'mostrador', group: 'Equipo', label: 'Mostrador', short: 'Mostrador', icon: Icons.Printer },
+  { key: 'mapalotes', group: 'Equipo', label: 'Mapa de lotes', short: 'Mapa', icon: Icons.MapPin },
   { key: 'usuarios', group: 'Equipo', label: 'Usuarios', short: 'Usuarios', icon: Icons.Users, superAdminOnly: true },
 ];
 

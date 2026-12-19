@@ -15,6 +15,7 @@ const SECTIONS = [
   { key: 'dashboard', label: 'Hoy' }, { key: 'leads', label: 'Consultas' }, { key: 'propiedades', label: 'Propiedades' },
   { key: 'alquileres', label: 'Alquileres' }, { key: 'difusion', label: 'Difusión' }, { key: 'instagram', label: 'Instagram' },
   { key: 'reportes', label: 'Reportes' }, { key: 'mostrador', label: 'Mostrador' },
+  { key: 'mapalotes', label: 'Mapa de lotes' },
 ];
 
 const fmtDay = (d) => (d ? new Date(d).toLocaleDateString('es-AR', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '');
