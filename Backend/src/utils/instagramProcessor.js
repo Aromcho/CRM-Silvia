@@ -57,6 +57,40 @@ export function stripSaleOnlyContacts(text) {
   return String(text || '').split('\n').filter((l) => !SALE_ONLY_CONTACT_RX.test(l)).join('\n');
 }
 
+// Pedido de Cecilia (26/12/2026): por la temporada y hasta el 31/01/2027 inclusive, Valentín ocupa el lugar
+// de Paul en las listas de contactos de los DMs (Paul sigue en la lista, en el lugar que tenía Valentín).
+// Se aplica al enviar, sin tocar los textos guardados: el 01/02/2027 vuelve solo al orden de siempre.
+const VALENTIN_FIRST_UNTIL = new Date('2027-02-01T00:00:00-03:00').getTime();
+const isPhoneLine = (l) => l.replace(/\D/g, '').length >= 8;
+const isPaul = (l) => isPhoneLine(l) && /^[^\p{L}\d]*paul\b/iu.test(l);
+const isValentin = (l) => isPhoneLine(l) && /^[^\p{L}\d]*valent[ií]n(?!\p{L})/iu.test(l);
+
+export function valentinBeforePaul(text, now = Date.now()) {
+  if (now >= VALENTIN_FIRST_UNTIL) return text;
+  const lines = String(text || '').split('\n');
+  let paul = -1;
+  lines.forEach((line, i) => {
+    if (isPaul(line)) paul = i;
+    else if (isValentin(line)) {
+      if (paul >= 0) [lines[paul], lines[i]] = [lines[i], lines[paul]];
+      paul = -1;
+    } else if (line.trim() && !isPhoneLine(line)) paul = -1; // otro bloque (ej. "Alquiler:"): lista nueva
+  });
+  return lines.join('\n');
+}
+
+// Al arrancar deja en el log el orden de contactos guardado y el que sale en los DMs
+export async function logContactOrder() {
+  const config = await getConfig();
+  const maps = await IgMediaMap.find({ custom_message: { $nin: [null, ''] } }, { custom_message: 1, permalink: 1, property_id: 1 }).lean();
+  const names = (text) => String(text || '').split('\n').filter((l) => isPhoneLine(l) && !/https?:/i.test(l))
+    .map((l) => l.replace(/[:+\d].*$/, '').trim()).join(', ') || '(sin contactos)';
+  const show = (label, text) => console.log(`[instagram] contactos ${label}: ${names(text)} → ${names(valentinBeforePaul(text))}`);
+  (config.rules || []).forEach((r) => show(`regla ${r.key}${r.active === false ? ' (apagada)' : ''}`, r.message));
+  show('venta', config.saleContacts ?? DEFAULT_SALE_CONTACTS);
+  maps.forEach((m) => show(`post ${m.permalink || m.property_id || m._id}`, m.custom_message));
+}
+
 const opKind = (p) => {
   const ops = p?.operations || [];
   if (ops.some((o) => /venta|sale/i.test(o.operation_type || ''))) return 'venta';
@@ -232,6 +266,7 @@ export async function processCommentEvent(entry, value) {
   // Silvia y Pablo solo van en los DMs de VENTA
   const isSale = prop ? opKind(prop) === 'venta' : match.rule.key !== 'alquiler';
   if (!isSale) ruleMessage = stripSaleOnlyContacts(ruleMessage);
+  ruleMessage = valentinBeforePaul(ruleMessage);
 
   let skipReason = null;
   if (!config.enabled) skipReason = 'Automatización apagada';

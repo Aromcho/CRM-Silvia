@@ -15,7 +15,7 @@ import { startInstagramCron } from './src/cron/instagram.cron.js';
 import { startMailMarketingWorker } from './src/cron/mailMarketing.cron.js';
 import { ensureContactKeys } from './src/controllers/leadInbox.controller.js';
 import { syncLinkedInstagramReels } from './src/controllers/propertyVideo.controller.js';
-import { backfillInstagramLeads } from './src/utils/instagramProcessor.js';
+import { backfillInstagramLeads, logContactOrder } from './src/utils/instagramProcessor.js';
 import { backfillBookingAuthors } from './src/utils/bookingAuthors.js';
 import { backfillPhotoVersions } from './src/utils/photoVersions.js';
 import { logDifusionIssues } from './src/utils/difusionReport.js';
@@ -71,6 +71,7 @@ async function start() {
   ensureContactKeys();
   syncLinkedInstagramReels();
   backfillInstagramLeads().catch((err) => console.error('[instagram] backfill de consultas', err.message));
+  logContactOrder().catch((err) => console.error('[instagram] orden de contactos', err.message));
   backfillBookingAuthors().catch((err) => console.error('[reservas] backfill de autores', err.message));
   backfillPhotoVersions().catch((err) => console.error('[fotos] backfill de versiones livianas', err.message));
   logDifusionIssues().catch((err) => console.error('[difusión] reporte de avisos con error', err.message));
